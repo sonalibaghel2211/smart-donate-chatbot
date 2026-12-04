@@ -1,0 +1,51 @@
+{% comment %}
+  Donation Campaign (Cart Page) Block
+{% endcomment %}
+
+{% assign global_enabled = app.metafields.common.enabled.value %}
+{% assign show_on_empty_cart = app.metafields.common.show_on_empty_cart.value | default: false %}
+
+<div
+  id="donation-cart-block-{{ block.id }}"
+  class="donation-cart-block dc-premium-outer"
+  data-block-id="{{ block.id }}"
+  data-show-on-empty-cart="{{ show_on_empty_cart }}"
+  data-global-enabled="{{ global_enabled }}"
+  data-page-type="{{ request.page_type }}"
+  data-currency="{{ shop.currency }}"
+  data-locale="{{ localization.language.iso_code | default: request.locale.iso_code }}"
+  style="display: {% if global_enabled == false %}none{% else %}block{% endif %};"
+>
+  <div class="dc-premium-card">
+    <div class="donation-cart-block__loading dc-premium-loading" aria-live="polite">
+      <div class="dc-spinner"></div>
+      <span>Updating cart donations...</span>
+    </div>
+
+    <div class="donation-cart-block__content dc-premium-content" style="display:none">
+      <!-- Rendered by JS -->
+    </div>
+
+    <div class="donation-cart-block__error dc-premium-error" style="display:none" role="alert">
+      <p>Unable to load donation options. Please refresh.</p>
+    </div>
+  </div>
+
+  {{ 'preset-campaigns.css' | asset_url | stylesheet_tag }}
+  <script src="{{ 'donation-cart.js' | asset_url }}" defer></script>
+</div>
+
+{% schema %}
+{
+  "name": "Preset Campaigns",
+  "target": "section",
+  "settings": [
+    {
+      "type": "text",
+      "id": "heading",
+      "label": "Section Heading",
+      "default": "Add a Donation"
+    }
+  ]
+}
+{% endschema %}

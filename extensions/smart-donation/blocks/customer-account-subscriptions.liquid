@@ -1,0 +1,111 @@
+{% comment %}
+  customer-account-subscriptions.liquid
+{% endcomment %}
+
+{% if request.page_type == 'customers/account' %}
+<div id="manage-subscriptions-widget" class="sm-standalone-wrap">
+  {% if customer %}
+    <a
+      href="/apps/smart-donate/subscriptions?logged_in_customer_id={{ customer.id }}"
+      class="sm-primary-btn"
+      style="background-color: {{ block.settings.button_color }}; color: {{ block.settings.text_color }};"
+    >
+      <span class="sm-btn-text">{{ block.settings.button_text | default: "Manage Subscription" }}</span>
+    </a>
+    <a
+      href="/apps/smart-donate/receipts?logged_in_customer_id={{ customer.id }}"
+      class="sm-primary-btn"
+      style="background-color: {{ block.settings.button_color }}; color: {{ block.settings.text_color }};"
+    >
+      <span class="sm-btn-text">Donation Receipts</span>
+    </a>
+  {% endif %}
+</div>
+
+<style>
+  .sm-standalone-wrap {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 1120px;
+    min-width: 0;
+    margin: 0 auto;
+    padding: 24px 0;
+    display: flex;
+    justify-content: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .sm-primary-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px 36px;
+    background: #1a1c1d;
+    color: #ffffff;
+    border: none;
+    border-radius: 7px;
+    text-decoration: none;
+    font-size: 15px;
+    font-weight: 700;
+    white-space: nowrap;
+    transition: filter 0.16s ease, background-color 0.16s ease;
+    box-shadow: none;
+    box-sizing: border-box;
+  }
+  .sm-primary-btn:hover {
+    filter: brightness(.94);
+  }
+  @media screen and (max-width: 580px) {
+    .sm-card-body {
+      flex-direction: column;
+      align-items: flex-start;
+      padding: 24px;
+    }
+    .sm-primary-btn {
+      flex: 1 1 100%;
+      width: 100%;
+      max-width: 100%;
+      justify-content: center;
+    }
+  }
+</style>
+{% endif %}
+
+{% schema %}
+{
+  "name": "Subscriptions Manager",
+  "target": "section",
+  "settings": [
+    {
+      "type": "text",
+      "id": "section_title",
+      "label": "Section Title",
+      "default": "Manage Your Impact"
+    },
+    {
+      "type": "text",
+      "id": "section_description",
+      "label": "Section Description",
+      "default": "View and adjust your recurring donation commitments."
+    },
+    {
+      "type": "text",
+      "id": "button_text",
+      "label": "Button Text",
+      "default": "Manage Donation Subscriptions"
+    },
+    {
+      "type": "color",
+      "id": "button_color",
+      "label": "Button Color",
+      "default": "#6c4a79"
+    },
+    {
+      "type": "color",
+      "id": "text_color",
+      "label": "Text Color",
+      "default": "#ffffff"
+    }
+  ]
+}
+{% endschema %}

@@ -1,0 +1,4 @@
+ALTER TABLE `Campaign`
+  ADD COLUMN `slug` VARCHAR(191) NULL,
+  ADD COLUMN `videoUrl` TEXT NULL;
+

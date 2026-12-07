@@ -11,7 +11,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   const now = new Date();
   try {
-    const [conversations, rateLimitEvents, rateLimits] = await db.$transaction([
+    const [
+      conversations,
+      rateLimitEvents,
+      rateLimits,
+      expiredAgentSessions,
+      expiredAuthStates,
+    ] = await db.$transaction([
       db.chatConversation.deleteMany({ where: { expiresAt: { lte: now } } }),
       db.chatbotRateLimitEvent.deleteMany({
         where: {
@@ -27,6 +33,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
           },
         },
       }),
+      db.supportAgentSession.deleteMany({ where: { expiresAt: { lte: now } } }),
+      db.supportAuthState.deleteMany({ where: { expiresAt: { lte: now } } }),
     ]);
 
     return Response.json({
@@ -34,6 +42,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       deletedConversations: conversations.count,
       deletedRateLimitEvents: rateLimitEvents.count,
       deletedRateLimits: rateLimits.count,
+      deletedAgentSessions: expiredAgentSessions.count,
+      deletedAuthStates: expiredAuthStates.count,
     });
   } catch (error) {
     console.error("[api.cron.chatbot-cleanup] Cleanup failed:", error);

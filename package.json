@@ -7,14 +7,15 @@
     "node": ">=20.19 <22 || >=22.12"
   },
   "scripts": {
-    "test": "node --test tests/chatbot.test.mjs"
+    "test": "node --test tests/*.test.mjs"
   },
   "peerDependencies": {
     "@prisma/client": "^6.19.2",
     "prisma": "^6.19.2",
     "@shopify/shopify-app-react-router": "^1.1.0",
     "react": "^18.3.1",
-    "react-router": "^7.18.7"
+    "react-router": "^7.18.7",
+    "openid-client": "^6.9.1"
   },
   "peerDependenciesMeta": {
     "@prisma/client": {
@@ -30,6 +31,9 @@
       "optional": true
     },
     "react-router": {
+      "optional": true
+    },
+    "openid-client": {
       "optional": true
     }
   },

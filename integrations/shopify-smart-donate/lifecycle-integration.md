@@ -1,102 +1,87 @@
-# Smart Donate host integration points
+# Smart Donate host integration
 
-This repository intentionally does not contain Smart Donate's broader Shopify
-app, database client, app shell, or webhook implementations. Keep those
-existing files in the host and make only the chatbot-specific additions below.
+This repository is a reusable chatbot module, not a standalone Shopify app.
+The host keeps ownership of Shopify admin authentication, its Prisma client,
+the embedded app shell, route registration, and webhooks. Do not copy the wider
+Smart Donate app into this module.
 
-## Authenticated app shell
+## Host aliases
 
-- Render `src/ui/ChatbotSupport.tsx` in the authenticated app shell.
-- Pass the shop from the server-verified Shopify admin session.
-- Include `src/ui/chatbot.css`.
-- Keep the chat component under the existing Shopify embedded-app and React
-  Router providers.
-- Retain the host's Tawk window type declarations if using the current live-chat
-  handoff; `ChatbotSupport` uses `Window.Tawk_API` and `Window.Tawk_LoadStart`.
-- The component expects `/api/chatbot` on the same origin. It stores only the
-  current conversation ID in session storage, namespaced by shop.
+Map the module imports in the host TypeScript/Vite configuration:
 
-## API route bindings
+- @smart-donate/host/* maps to ./app/*
+- @smart-donate/chatbot/* maps to ../ai-chatbot/*
 
-The route adapters in `routes/` require:
+The adapters use the existing host modules app/shopify.server.ts,
+app/db.server.ts, and app/utils/cron-auth.server.ts. Do not create another
+Shopify session store or accept a shop identifier from request JSON. Add the
+module checkout to Vite server.fs.allow if it is outside the host app root.
 
-- React Router's `LoaderFunctionArgs` and `ActionFunctionArgs`.
-- `authenticate.admin(request)` from the existing Smart Donate
-  `shopify.server.ts`.
-- The existing Prisma client from `db.server.ts`, with the chatbot models
-  merged into the host schema.
-- The reusable helpers from `src/core/`.
+## Customer widget and route registration
 
-The source uses `@smart-donate/host/*` import aliases as explicit integration
-boundaries. Assuming this repository is checked out beside Smart Donate at
-`../ai-chatbot`, add the following paths under `compilerOptions` in the host's
-`tsconfig.json`:
+Render src/ui/ChatbotSupport.tsx in the authenticated app shell, pass the shop
+from the verified Shopify admin session, and include src/ui/chatbot.css in the
+shell stylesheet links. Customers remain in this widget when requesting an
+agent.
 
-```json
-{
-  "paths": {
-    "@smart-donate/host/*": ["./app/*"],
-    "@smart-donate/chatbot/*": ["../ai-chatbot/*"]
-  }
-}
-```
+Add host route wrappers for these module adapters:
 
-With the host's existing `vite-tsconfig-paths` plugin, the three host imports
-resolve as follows:
+- api.chatbot.tsx: loader and action
+- api.chatbot.events.tsx: loader
+- api.cron.chatbot-cleanup.tsx: loader
+- api.support.auth.login.tsx: loader
+- api.support.auth.callback.tsx: loader
+- api.support.auth.logout.tsx: action
+- api.support.conversations.tsx: loader and action
+- api.support.conversations.$id.tsx: loader and action
+- api.support.events.tsx: loader
+- support.tsx: loader, links, and default dashboard component
 
-| Import | Host file |
-| --- | --- |
-| `@smart-donate/host/shopify.server` | `app/shopify.server.ts` |
-| `@smart-donate/host/db.server` | `app/db.server.ts` |
-| `@smart-donate/host/utils/cron-auth.server` | `app/utils/cron-auth.server.ts` |
+Each route is under integrations/shopify-smart-donate/routes and can be
+re-exported using the @smart-donate/chatbot alias. Keep the customer API
+scoped to the authenticated Shopify shop. Approved support agents use a
+separate session and can work in the shared cross-store inbox. The widget and
+dashboard use SSE with periodic reconciliation.
 
-If the chatbot checkout is elsewhere, change only the `@smart-donate/chatbot/*`
-target to its actual path. Do not add a second Shopify session store or accept
-the tenant shop from request JSON.
+## Prisma and dependency setup
 
-The host can register the external adapters with small route wrappers:
+Merge the models in this repository's prisma/schema.prisma into the host
+schema. Retain the host Session and donation models. Apply the four chatbot
+migration directories in timestamp order, then generate the host Prisma Client
+and deploy migrations through the host's database workflow. The host supplies
+Prisma, React, React Router, and Shopify authentication packages. Install
+openid-client 6.x on the server to enable OIDC agent login.
 
-```ts
-// app/routes/api.chatbot.tsx
-export { loader, action } from "@smart-donate/chatbot/integrations/shopify-smart-donate/routes/api.chatbot";
+Preserve existing uninstall and shop-redaction work. Add only these chatbot
+deletions inside the existing host transactions:
 
-// app/routes/api.cron.chatbot-cleanup.tsx
-export { loader } from "@smart-donate/chatbot/integrations/shopify-smart-donate/routes/api.cron.chatbot-cleanup";
-```
+    await tx.chatConversation.deleteMany({ where: { shop } });
+    await tx.chatbotRateLimit.deleteMany({ where: { shop } });
 
-In the existing app shell, import the UI assets from the module alias:
+Messages and rate-limit events cascade-delete through their relations. Keep
+the host's donation and session cleanup intact.
 
-```tsx
-import { ChatbotSupport } from "@smart-donate/chatbot/src/ui/ChatbotSupport";
-import chatbotStyles from "@smart-donate/chatbot/src/ui/chatbot.css?url";
-```
+## OIDC agent login
 
-Add `chatbotStyles` to the shell's `links()` result and render
-`<ChatbotSupport shop={shop} />`, where `shop` comes from the authenticated
-shell loader.
+Configure these server-side values:
 
-The host's Vite `server.fs.allow` must also include the absolute path to the
-chatbot checkout. For this sibling-checkout example, update its existing
-`allow` list to include `resolve(process.cwd(), "../ai-chatbot")` (import
-`resolve` from `node:path`); Smart Donate currently restricts filesystem access
-to `app` and `node_modules`.
+- SUPPORT_OIDC_ISSUER
+- SUPPORT_OIDC_CLIENT_ID
+- SUPPORT_OIDC_CLIENT_SECRET
+- SUPPORT_OIDC_REDIRECT_URI=https://<app-domain>/api/support/auth/callback
+- SUPPORT_AGENT_EMAILS as a comma-separated list of approved emails
 
-## Cron route
+Register the exact HTTPS redirect URI with the identity provider. Login uses
+OIDC authorization code flow with PKCE, nonce, a short-lived HttpOnly/Secure
+state cookie, and an eight-hour HttpOnly/Secure session cookie. Never expose
+the confidential client secret in browser code. Schedule the cleanup route at
+least daily using CRON_SECRET to remove expired conversations, rate events,
+agent sessions, and login states.
 
-The cleanup adapter uses the host Prisma client, the rate-limit window
-constant, and the host's shared `isCronAuthorized`/
-`unauthorizedCronResponse` helpers resolved above. Keep those shared helpers
-shared; do not replace or change authorization for other cron endpoints.
+## Future native clients
 
-## Existing lifecycle handlers
-
-Add these chatbot-only deletions to the existing host transactions:
-
-```ts
-await tx.chatConversation.deleteMany({ where: { shop } });
-await tx.chatbotRateLimit.deleteMany({ where: { shop } });
-```
-
-The rate-limit events cascade-delete from `ChatbotRateLimit`; conversation
-messages cascade-delete from `ChatConversation`. Preserve all existing
-donation, session, and compliance cleanup operations in those handlers.
+A future Android application should use native OIDC authorization-code-with-
+PKCE and a documented short-lived bearer-token, refresh, and revocation
+contract. Do not embed the confidential web client secret in a native app.
+FCM device registration and push notifications are future work and are not
+implemented by this module.

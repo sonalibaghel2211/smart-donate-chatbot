@@ -1,0 +1,265 @@
+:root {
+  color-scheme: light;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.support-app,
+.support-login {
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 24px;
+  color: #202223;
+  background: #f6f6f7;
+}
+
+.support-app *,
+.support-login * {
+  box-sizing: border-box;
+}
+
+.support-topbar,
+.support-thread-header,
+.support-list-heading,
+.support-message-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.support-topbar {
+  margin: 0 auto 20px;
+  max-width: 1440px;
+}
+
+.support-topbar h1,
+.support-login h1 {
+  margin: 0;
+  font-size: 24px;
+}
+
+.support-topbar p,
+.support-thread-header p {
+  margin: 6px 0 0;
+  color: #616a75;
+}
+
+.support-app button,
+.support-login a,
+.support-thread select {
+  border: 1px solid #c9cccf;
+  border-radius: 6px;
+  padding: 9px 12px;
+  background: #fff;
+  color: #202223;
+  font: inherit;
+}
+
+.support-app button {
+  cursor: pointer;
+}
+
+.support-app button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.support-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  gap: 16px;
+  max-width: 1440px;
+  min-height: 75vh;
+  margin: 0 auto;
+}
+
+.support-list,
+.support-thread,
+.support-login {
+  border: 1px solid #dfe1e3;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.support-list {
+  overflow: auto;
+  padding: 16px;
+}
+
+.support-list h2,
+.support-thread-header h2 {
+  margin: 0 0 12px;
+  font-size: 17px;
+}
+
+.support-list-item {
+  display: grid;
+  width: 100%;
+  margin: 8px 0;
+  text-align: left;
+  gap: 6px;
+}
+
+.support-list-item > span:nth-child(2) {
+  overflow: hidden;
+  color: #616a75;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.support-list-item small,
+.support-muted {
+  color: #616a75;
+}
+
+.support-list-item.is-selected {
+  border-color: #6c4a79;
+  background: #f7f3f8;
+}
+
+.support-unread {
+  border-radius: 999px;
+  padding: 2px 7px;
+  background: #6c4a79;
+  color: #fff;
+  font-size: 12px;
+}
+
+.support-thread {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: 18px;
+}
+
+.support-thread-header {
+  padding-bottom: 12px;
+  border-bottom: 1px solid #dfe1e3;
+}
+
+.support-thread-header select {
+  display: block;
+  min-width: 180px;
+  margin-top: 5px;
+}
+
+.support-messages {
+  display: flex;
+  overflow: auto;
+  min-height: 300px;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 0;
+}
+
+.support-load-older {
+  align-self: center;
+  color: #563b60 !important;
+}
+
+.support-message {
+  max-width: min(80%, 700px);
+  align-self: flex-start;
+  border: 1px solid #dfe1e3;
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #fafbfb;
+}
+
+.support-message--agent {
+  align-self: flex-end;
+  background: #f2eaf5;
+}
+
+.support-message--system {
+  align-self: center;
+  border-style: dashed;
+  color: #616a75;
+  text-align: center;
+}
+
+.support-message-meta {
+  color: #616a75;
+  font-size: 12px;
+}
+
+.support-message p {
+  margin: 7px 0 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.support-reply {
+  border-top: 1px solid #dfe1e3;
+  padding-top: 14px;
+}
+
+.support-reply textarea {
+  width: 100%;
+  resize: vertical;
+  border: 1px solid #c9cccf;
+  border-radius: 6px;
+  padding: 10px;
+  font: inherit;
+}
+
+.support-reply > div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.support-reply button[type="submit"],
+.support-primary-button {
+  border-color: #6c4a79;
+  background: #6c4a79;
+  color: #fff;
+}
+
+.support-login {
+  width: min(440px, calc(100% - 32px));
+  min-height: 0;
+  margin: 12vh auto 0;
+  padding: 28px;
+}
+
+.support-login p {
+  line-height: 1.5;
+}
+
+.support-login a {
+  display: inline-block;
+  margin-top: 8px;
+  text-decoration: none;
+}
+
+.support-error {
+  max-width: 1440px;
+  margin: 12px auto;
+  color: #b42318;
+}
+
+@media (max-width: 760px) {
+  .support-app {
+    padding: 12px;
+  }
+
+  .support-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .support-list {
+    max-height: 35vh;
+  }
+
+  .support-thread-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .support-message {
+    max-width: 95%;
+  }
+}

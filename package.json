@@ -1,0 +1,39 @@
+{
+  "name": "@shaygwl/ai-chatbot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.19 <22 || >=22.12"
+  },
+  "scripts": {
+    "test": "node --test tests/chatbot.test.mjs"
+  },
+  "peerDependencies": {
+    "@prisma/client": "^6.19.2",
+    "prisma": "^6.19.2",
+    "@shopify/shopify-app-react-router": "^1.1.0",
+    "react": "^18.3.1",
+    "react-router": "^7.18.7"
+  },
+  "peerDependenciesMeta": {
+    "@prisma/client": {
+      "optional": true
+    },
+    "prisma": {
+      "optional": true
+    },
+    "@shopify/shopify-app-react-router": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-router": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

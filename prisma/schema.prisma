@@ -1,0 +1,48 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+model ChatConversation {
+  id        String        @id @default(uuid())
+  shop      String
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  expiresAt DateTime
+  messages  ChatMessage[]
+
+  @@index([shop, expiresAt])
+  @@index([expiresAt])
+}
+
+model ChatMessage {
+  id             String           @id @default(uuid())
+  conversationId String
+  role           String
+  content        String           @db.Text
+  handoff        Boolean          @default(false)
+  suggestedPage  String?
+  createdAt      DateTime         @default(now())
+  conversation   ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+}
+
+model ChatbotRateLimit {
+  shop     String                  @id
+  lockedAt DateTime
+  events   ChatbotRateLimitEvent[]
+}
+
+model ChatbotRateLimitEvent {
+  id        String           @id @default(uuid())
+  shop      String
+  createdAt DateTime         @default(now())
+  rateLimit ChatbotRateLimit @relation(fields: [shop], references: [shop], onDelete: Cascade)
+
+  @@index([shop, createdAt])
+}

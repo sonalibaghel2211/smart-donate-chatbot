@@ -1,14 +1,5 @@
 declare module "*.css";
 
-interface Window {
-  Tawk_API?: {
-    hideWidget?: () => void;
-    maximize?: () => void;
-    onLoad?: () => void;
-  };
-  Tawk_LoadStart?: Date;
-}
-
 declare module "qrcode" {
   type QRCodeOptions = {
     width?: number;

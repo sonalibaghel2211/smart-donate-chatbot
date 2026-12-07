@@ -104,16 +104,31 @@ npm run dev
 
 ## AI Support Assistant
 
-The authenticated Smart Donate admin includes a floating AI assistant that replaces Tawk.to's floating launcher. The assistant uses public Smart Donate help content, can navigate only to allowlisted app pages, and offers a Talk to a human handoff through the existing Tawk.to widget. It does not read Shopify shop, order, customer, or donor records.
+The authenticated Smart Donate admin includes a floating assistant for AI help and internal human support. Customers stay in the same chat widget when they request an agent; conversations appear in the web support inbox at `/support`. No external chat platform is opened. Customer chat APIs are scoped to the authenticated Shopify shop. Approved support agents can access conversations across stores.
 
 Configure these server-side environment variables to enable Gemini:
 
 - `GEMINI_API_KEY` — API key created in Google AI Studio. Keep it on the server and never expose it to browser code.
 - `GEMINI_MODEL` — optional model ID; defaults to `gemini-3.8-flash`. If Gemini returns HTTP 503 or a transient request timeout, the assistant retries once with `gemini-3.6-flash`.
 
-The API key is not included in this repository. Check the Google AI Studio project’s current model access, rate limits, billing, and data terms before enabling the assistant. Google states that free-tier prompts and responses may be used to improve its products. The UI discloses this and requires merchant acknowledgement before sending questions. Merchants are instructed not to submit private store, order, customer, or donor details; common emails, phone numbers, order/customer references, some names and street addresses, and store URLs are blocked server-side before a provider request. This detection is a safeguard, not a guarantee, so account-specific questions should go to a person.
+The API key is not included in this repository. Check the Google AI Studio project’s current model access, rate limits, billing, and data terms before enabling the assistant. Google states that free-tier prompts and responses may be used to improve its products. The UI discloses this. Merchants are instructed not to submit private store, order, customer, or donor details; common emails, phone numbers, order/customer references, some names and street addresses, and store URLs are blocked server-side before a Gemini request. Human-support messages go to the approved support team and are stored in the same conversation history. This detection is a safeguard, not a guarantee.
 
-The assistant has no function calling or access to Shopify or external tools. It sends the current question, up to 12 recent messages from that chat, and the static public help knowledge base to Gemini. Recent history is omitted if it contains detected private details or an obvious prompt override. Successful chat messages are stored per shop with a 30-day retention period; merchants can clear a chat in the UI. A per-shop rolling-hour rate limit allows up to 20 requests. Schedule the authenticated `GET /api/cron/chatbot-cleanup` endpoint at least daily to delete expired conversations and old rate-limit events. The cleanup endpoint requires the shared `CRON_SECRET` bearer token.
+The assistant has no function calling or access to Shopify or external tools. It sends the current question, up to 12 recent AI messages from that chat, and the static public help knowledge base to Gemini. Recent history is omitted if it contains detected private details or an obvious prompt override. Successful chat messages are stored per shop with a 30-day retention period; merchants can clear an AI chat in the UI. AI and human support each have a separate per-shop rolling-hour rate limit. Schedule the authenticated `GET /api/cron/chatbot-cleanup` endpoint at least daily to delete expired conversations, old rate-limit events, expired agent sessions, and expired OIDC login states. The cleanup endpoint requires the shared `CRON_SECRET` bearer token.
+
+### Human support agent configuration
+
+Set these server-side environment variables in each application environment:
+
+- `SUPPORT_OIDC_ISSUER` — the OIDC issuer URL used for discovery.
+- `SUPPORT_OIDC_CLIENT_ID` and `SUPPORT_OIDC_CLIENT_SECRET` — credentials for a confidential OIDC web client.
+- `SUPPORT_OIDC_REDIRECT_URI` — the exact public HTTPS callback URL: `https://<app-domain>/api/support/auth/callback`.
+- `SUPPORT_AGENT_EMAILS` — comma-separated, approved agent email addresses. Login requires an OIDC-verified email matching this allowlist.
+
+Register the exact value of `SUPPORT_OIDC_REDIRECT_URI` as an allowed callback/redirect URI in the OIDC provider. The login uses authorization code flow with PKCE, nonce, and a short-lived secure browser-bound state cookie. The support session cookie is also Secure and HttpOnly, so production must serve `/support` over HTTPS. The support inbox uses the existing Prisma database and Shopify application server; it does not require Redis or a separate messaging service.
+
+For a release containing human support, first back up the database and run `npx prisma migrate deploy` against the target `DATABASE_URL`. This applies the human-support and support-quality migrations, including the support tables, AI request lease fields, and separate rate-limit channel. Then deploy the application code and configure the environment variables above. Do not run a Shopify deployment command as part of this database setup. Confirm the daily cron job still calls `/api/cron/chatbot-cleanup` with `CRON_SECRET`.
+
+The current web inbox is available at `/support`. All allowlisted agents share this cross-store inbox; customer-facing conversation reads and writes are scoped to the authenticated Shopify shop. The Android app and push notifications are not implemented. Before building a native client, add a native OIDC authorization-code-with-PKCE flow and a documented short-lived bearer-token issuance, refresh, and revocation contract. Do not embed the web client secret in an Android app. Register and authorize FCM device tokens only when implementing that app.
 
 ---
 

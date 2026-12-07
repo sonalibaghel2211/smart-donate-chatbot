@@ -6,17 +6,23 @@ import {
 } from "../utils/chatbot-actions";
 
 interface ChatMessage {
-  role: "merchant" | "assistant";
+  id?: string;
+  role: "merchant" | "assistant" | "agent" | "system";
   text: string;
+  senderName?: string | null;
+  createdAt?: string;
   handoff?: boolean;
   actionKey?: ChatbotActionKey | null;
 }
 
 interface ApiMessage {
+  id?: string;
   role?: string;
   text?: string;
+  senderName?: string | null;
   handoff?: boolean;
   actionKey?: string | null;
+  createdAt?: string;
 }
 
 interface ChatbotResponse {
@@ -24,9 +30,20 @@ interface ChatbotResponse {
   handoff?: boolean;
   actionKey?: string | null;
   conversationId?: string;
+  status?: string;
+  delivered?: boolean;
+  message?: string;
   messages?: ApiMessage[];
+  hasMore?: boolean;
+  nextCursor?: string | null;
   error?: string;
 }
+
+type ChatSupportStatus =
+  | "AI"
+  | "WAITING_FOR_AGENT"
+  | "ACTIVE_HUMAN_SUPPORT"
+  | "CLOSED";
 
 interface ChatbotSupportProps {
   shop: string;
@@ -38,17 +55,43 @@ function isChatbotActionKey(value: string): value is ChatbotActionKey {
   return Object.hasOwn(CHATBOT_ACTIONS, value);
 }
 
+function isApiChatRole(
+  value: string | undefined,
+): value is "user" | "assistant" | "agent" | "system" {
+  return (
+    value === "user" ||
+    value === "assistant" ||
+    value === "agent" ||
+    value === "system"
+  );
+}
+
+function toSupportStatus(value: string | undefined): ChatSupportStatus {
+  return value === "AI" ||
+    value === "WAITING_FOR_AGENT" ||
+    value === "ACTIVE_HUMAN_SUPPORT" ||
+    value === "CLOSED"
+    ? value
+    : "CLOSED";
+}
+
 function toChatMessage(message: ApiMessage): ChatMessage | null {
   if (
-    (message.role !== "user" && message.role !== "assistant") ||
+    !isApiChatRole(message.role) ||
     typeof message.text !== "string"
   ) {
     return null;
   }
 
   return {
-    role: message.role === "user" ? "merchant" : "assistant",
+    id: message.id,
+    role:
+      message.role === "user"
+        ? "merchant"
+        : message.role,
     text: message.text,
+    senderName: message.senderName,
+    createdAt: message.createdAt,
     handoff: message.handoff === true,
     actionKey:
       typeof message.actionKey === "string" &&
@@ -56,6 +99,19 @@ function toChatMessage(message: ApiMessage): ChatMessage | null {
         ? message.actionKey
         : null,
   };
+}
+
+function mergeChatMessages(...groups: ChatMessage[][]) {
+  const seen = new Set<string>();
+  const merged: ChatMessage[] = [];
+  for (const group of groups) {
+    for (const message of group) {
+      if (message.id && seen.has(message.id)) continue;
+      if (message.id) seen.add(message.id);
+      merged.push(message);
+    }
+  }
+  return merged;
 }
 
 async function readChatbotResponse(response: Response): Promise<ChatbotResponse> {
@@ -91,32 +147,26 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const olderMessagesRef = useRef<ChatMessage[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
-  const [consented, setConsented] = useState(false);
+  const [hasOlderMessages, setHasOlderMessages] = useState(false);
+  const [historyCursor, setHistoryCursor] = useState<string | null>(null);
+  const [isLoadingOlder, setIsLoadingOlder] = useState(false);
+  const [supportStatus, setSupportStatus] = useState<ChatSupportStatus>("AI");
   const [isSending, setIsSending] = useState(false);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [error, setError] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const historyRef = useRef<HTMLDivElement>(null);
+  const olderScrollPosition = useRef<{ height: number; top: number } | null>(null);
 
   useEffect(() => {
-    const tawkApi = (window.Tawk_API ??= {});
-    tawkApi.onLoad = () => window.Tawk_API?.hideWidget?.();
-
-    if (!document.querySelector('script[src*="embed.tawk.to"]')) {
-      window.Tawk_LoadStart = new Date();
-      const script = document.createElement("script");
-      script.async = true;
-      script.src = "https://embed.tawk.to/6a338def4564841d41902e49/1jrcm4sug";
-      script.charset = "UTF-8";
-      script.crossOrigin = "anonymous";
-      document.body.appendChild(script);
-    } else {
-      tawkApi.hideWidget?.();
-    }
-
+    const openChat = () => setIsOpen(true);
+    window.addEventListener("smart-donate:open-chat", openChat);
     const savedConversationId = window.sessionStorage.getItem(storageKey);
-    if (!savedConversationId) return;
+    if (!savedConversationId) {
+      return () => window.removeEventListener("smart-donate:open-chat", openChat);
+    }
 
     let active = true;
     setIsLoadingHistory(true);
@@ -140,7 +190,11 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
               .map(toChatMessage)
               .filter((entry): entry is ChatMessage => entry !== null)
           : [];
+        olderMessagesRef.current = [];
+        setHasOlderMessages(result.hasMore === true);
+        setHistoryCursor(result.nextCursor || null);
         setConversationId(result.conversationId || savedConversationId);
+        setSupportStatus(toSupportStatus(result.status));
         setMessages(restoredMessages);
       })
       .catch((historyError) => {
@@ -157,8 +211,49 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
 
     return () => {
       active = false;
+      window.removeEventListener("smart-donate:open-chat", openChat);
     };
   }, [storageKey]);
+
+  useEffect(() => {
+    if (!conversationId || supportStatus === "CLOSED") return;
+    const events = new EventSource(
+      `/api/chatbot/events?conversationId=${encodeURIComponent(conversationId)}`,
+    );
+    const refreshHistory = () => {
+      fetch(`/api/chatbot?conversationId=${encodeURIComponent(conversationId)}`)
+        .then(readChatbotResponse)
+        .then((result) => {
+          if (!Array.isArray(result.messages)) return;
+          setMessages(
+            mergeChatMessages(
+              olderMessagesRef.current,
+              result.messages
+                .map(toChatMessage)
+                .filter((entry): entry is ChatMessage => entry !== null),
+            ),
+          );
+          if (olderMessagesRef.current.length === 0) {
+            setHasOlderMessages(result.hasMore === true);
+            setHistoryCursor(result.nextCursor || null);
+          }
+          setSupportStatus(toSupportStatus(result.status));
+        })
+        .catch((historyError) => {
+          setError(
+            historyError instanceof Error
+              ? historyError.message
+              : "Could not refresh chat history.",
+          );
+        });
+    };
+    events.onmessage = refreshHistory;
+    const reconciliation = window.setInterval(refreshHistory, 15_000);
+    return () => {
+      events.close();
+      window.clearInterval(reconciliation);
+    };
+  }, [conversationId, supportStatus]);
 
   useEffect(() => {
     if (isOpen) inputRef.current?.focus();
@@ -166,23 +261,138 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
 
   useEffect(() => {
     if (historyRef.current) {
+      if (olderScrollPosition.current) {
+        historyRef.current.scrollTop =
+          olderScrollPosition.current.top +
+          historyRef.current.scrollHeight - olderScrollPosition.current.height;
+        olderScrollPosition.current = null;
+        return;
+      }
       historyRef.current.scrollTop = historyRef.current.scrollHeight;
     }
   }, [isOpen, messages, isSending]);
 
-  const talkToHuman = () => {
-    if (window.Tawk_API?.maximize) {
-      setError("");
-      window.Tawk_API.maximize();
+  const talkToHuman = async () => {
+    if (isSending || supportStatus !== "AI") return;
+    setError("");
+    setIsSending(true);
+    try {
+      const response = await fetch("/api/chatbot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "human",
+          ...(conversationId ? { conversationId } : {}),
+        }),
+      });
+      const result = await readChatbotResponse(response);
+      if (!response.ok) {
+        throw new Error(result.error || "Could not connect to human support.");
+      }
+      if (
+        result.status !== "WAITING_FOR_AGENT" &&
+        result.status !== "ACTIVE_HUMAN_SUPPORT"
+      ) {
+        throw new Error("Support could not be connected. Please try again.");
+      }
+      setSupportStatus(result.status);
+      if (result.conversationId) {
+        window.sessionStorage.setItem(storageKey, result.conversationId);
+        setConversationId(result.conversationId);
+      }
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Could not connect to human support.",
+      );
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const returnToAI = async () => {
+    if (
+      isSending ||
+      !conversationId ||
+      (supportStatus !== "WAITING_FOR_AGENT" &&
+        supportStatus !== "ACTIVE_HUMAN_SUPPORT")
+    ) {
       return;
     }
-    setError(
-      "Live chat is still loading. You can email appsupport@galaxyweblinks.com.",
-    );
+
+    setError("");
+    setIsSending(true);
+    try {
+      const response = await fetch("/api/chatbot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "ai", conversationId }),
+      });
+      const result = await readChatbotResponse(response);
+      if (!response.ok || result.status !== "AI") {
+        throw new Error(result.error || "Could not return to AI support.");
+      }
+      setSupportStatus("AI");
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Could not return to AI support.",
+      );
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const loadOlderMessages = async () => {
+    if (!conversationId || !historyCursor || isLoadingOlder) return;
+    setIsLoadingOlder(true);
+    try {
+      const params = new URLSearchParams({
+        conversationId,
+        before: historyCursor,
+      });
+      const response = await fetch(`/api/chatbot?${params.toString()}`);
+      const result = await readChatbotResponse(response);
+      if (!response.ok || !Array.isArray(result.messages)) {
+        throw new Error(result.error || "Could not load older messages.");
+      }
+      const older = result.messages
+        .map(toChatMessage)
+        .filter((entry): entry is ChatMessage => entry !== null);
+      if (historyRef.current) {
+        olderScrollPosition.current = {
+          height: historyRef.current.scrollHeight,
+          top: historyRef.current.scrollTop,
+        };
+      }
+      olderMessagesRef.current = mergeChatMessages(
+        older,
+        olderMessagesRef.current,
+      );
+      setMessages((current) => mergeChatMessages(older, current));
+      setHasOlderMessages(result.hasMore === true);
+      setHistoryCursor(result.nextCursor || null);
+    } catch (historyError) {
+      setError(
+        historyError instanceof Error
+          ? historyError.message
+          : "Could not load older messages.",
+      );
+    } finally {
+      setIsLoadingOlder(false);
+    }
   };
 
   const startNewChat = async () => {
-    if (conversationId) {
+    if (
+      supportStatus === "WAITING_FOR_AGENT" ||
+      supportStatus === "ACTIVE_HUMAN_SUPPORT"
+    ) {
+      return;
+    }
+    if (conversationId && supportStatus === "AI") {
       setIsSending(true);
       setError("");
       try {
@@ -208,7 +418,11 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
     }
 
     window.sessionStorage.removeItem(storageKey);
+    olderMessagesRef.current = [];
     setConversationId(null);
+    setHasOlderMessages(false);
+    setHistoryCursor(null);
+    setSupportStatus("AI");
     setMessages([]);
     setMessage("");
     setError("");
@@ -217,7 +431,10 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
   const sendMessage = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const question = message.trim();
-    if (!question || !consented || isSending) return;
+    if (
+      !question ||
+      isSending
+    ) return;
 
     setError("");
     setMessages((current) => [
@@ -242,6 +459,16 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
           result.error || "The assistant could not answer. Please try again.",
         );
       }
+      if (
+        result.status === "WAITING_FOR_AGENT" ||
+        result.status === "ACTIVE_HUMAN_SUPPORT"
+      ) {
+        setSupportStatus(result.status);
+      }
+      if (result.delivered && result.conversationId) {
+        setMessage("");
+        return;
+      }
       if (typeof result.answer !== "string" || !result.answer) {
         throw new Error(
           "The assistant returned an empty response. Please talk to a human.",
@@ -254,6 +481,7 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
         window.sessionStorage.setItem(storageKey, nextConversationId);
         setConversationId(nextConversationId);
       }
+      setSupportStatus("AI");
       setMessage("");
       setMessages((current) => [
         ...current,
@@ -290,7 +518,15 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
           <header className="smart-donate-chatbot__header">
             <div>
               <h2 id="smart-donate-chatbot-title">Smart Donate Assistant</h2>
-              <p>Ask about setup, campaigns, subscriptions, and receipts.</p>
+              <p>
+                {supportStatus === "WAITING_FOR_AGENT"
+                  ? "Waiting for a support agent"
+                  : supportStatus === "ACTIVE_HUMAN_SUPPORT"
+                    ? "Connected to human support"
+                    : supportStatus === "CLOSED"
+                      ? "This support conversation is closed"
+                      : "Ask about setup, campaigns, subscriptions, and receipts."}
+              </p>
             </div>
             <button
               type="button"
@@ -302,14 +538,6 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
             </button>
           </header>
 
-          <div className="smart-donate-chatbot__privacy">
-            Your question and up to 12 recent messages are sent to Google
-            Gemini. Chat history is stored for up to 30 days. Google may use
-            free-tier prompts to improve its products. Do not enter shop, order,
-            customer, or donor details; automated detection cannot catch every
-            private detail.
-          </div>
-
           <div
             ref={historyRef}
             className="smart-donate-chatbot__history"
@@ -317,18 +545,33 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
             aria-live="polite"
             aria-label="Chat history"
           >
+            {hasOlderMessages && (
+              <button
+                type="button"
+                className="smart-donate-chatbot__load-older"
+                onClick={loadOlderMessages}
+                disabled={isLoadingOlder}
+              >
+                {isLoadingOlder ? "Loading…" : "Load older messages"}
+              </button>
+            )}
             {isLoadingHistory && (
               <p className="smart-donate-chatbot__status" role="status">
                 Loading your chat…
               </p>
             )}
-            {messages.length === 0 && !isLoadingHistory && (
+            {messages.every((item) => item.role === "system") && !isLoadingHistory && (
               <p className="smart-donate-chatbot__welcome">
-                Hi! I can help with Smart Donate features and setup. What would
-                you like to know?
+                {supportStatus === "WAITING_FOR_AGENT"
+                  ? "Waiting for an agent. You can keep messaging here."
+                  : supportStatus === "ACTIVE_HUMAN_SUPPORT"
+                    ? "A support agent is here. Continue messaging below."
+                    : "Hi! What can I help you with today?"}
               </p>
             )}
-            {messages.map((item, index) => {
+            {messages
+              .filter((item) => item.role !== "system")
+              .map((item, index) => {
               const action = item.actionKey
                 ? CHATBOT_ACTIONS[item.actionKey]
                 : null;
@@ -338,6 +581,11 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
                   key={`${item.role}-${index}`}
                   className={`smart-donate-chatbot__message smart-donate-chatbot__message--${item.role}`}
                 >
+                  {item.role === "agent" && (
+                    <strong className="smart-donate-chatbot__sender">
+                      {item.senderName || "Support agent"}
+                    </strong>
+                  )}
                   <p>{item.text}</p>
                   {action && (
                     <button
@@ -348,19 +596,10 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
                       Open {action.label} →
                     </button>
                   )}
-                  {item.handoff && (
-                    <button
-                      type="button"
-                      className="smart-donate-chatbot__human-button"
-                      onClick={talkToHuman}
-                    >
-                      Talk to a human
-                    </button>
-                  )}
                 </article>
               );
-            })}
-            {isSending && (
+              })}
+            {isSending && supportStatus === "AI" && (
               <p className="smart-donate-chatbot__status" role="status">
                 Thinking…
               </p>
@@ -374,7 +613,12 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
           )}
 
           <form className="smart-donate-chatbot__form" onSubmit={sendMessage}>
-            <label htmlFor="smart-donate-chat-question">Your question</label>
+            <label
+              className="smart-donate-chatbot__visually-hidden"
+              htmlFor="smart-donate-chat-question"
+            >
+              Message
+            </label>
             <textarea
               ref={inputRef}
               id="smart-donate-chat-question"
@@ -382,56 +626,57 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
               onChange={(event) => setMessage(event.target.value)}
               maxLength={1000}
               rows={2}
-              placeholder="Type a message…"
-              disabled={isSending || isLoadingHistory}
+              placeholder="Type your message…"
+              disabled={
+                isSending ||
+                isLoadingHistory ||
+                supportStatus === "CLOSED"
+              }
             />
+            {supportStatus === "AI" && (
+              <p className="smart-donate-chatbot__privacy-note">
+              Chat history is kept for up to 30 days. Avoid sharing
+                private store, order, customer, or donor details.
+              </p>
+            )}
             <div className="smart-donate-chatbot__form-controls">
-              <span>{message.length}/1000</span>
               <button
                 type="submit"
                 className="smart-donate-chatbot__send"
                 disabled={
-                  !consented || !message.trim() || isSending || isLoadingHistory
+                  !message.trim() ||
+                  isSending ||
+                  isLoadingHistory ||
+                  supportStatus === "CLOSED"
                 }
               >
                 {isSending ? "Sending…" : "Send"}
               </button>
             </div>
-            <label className="smart-donate-chatbot__consent">
-              <input
-                type="checkbox"
-                checked={consented}
-                onChange={(event) => setConsented(event.target.checked)}
-              />
-              <span>
-                I understand that my question and recent chat messages are sent
-                to Google Gemini, Google may use free-tier prompts to improve
-                its products, and Smart Donate stores chat history for up to 30
-                days. I will not include private shop, order, customer, or donor
-                information.
-              </span>
-            </label>
           </form>
 
           <footer className="smart-donate-chatbot__footer">
-            <button
-              type="button"
-              className="smart-donate-chatbot__human-button"
-              onClick={talkToHuman}
-            >
-              Talk to a human
-            </button>
-            {messages.length > 0 && (
+            {supportStatus !== "CLOSED" && (
               <button
                 type="button"
-                className="smart-donate-chatbot__text-button"
-                onClick={startNewChat}
+                className="smart-donate-chatbot__human-button"
+                onClick={supportStatus === "AI" ? talkToHuman : returnToAI}
                 disabled={isSending}
               >
-                New chat
+                {supportStatus === "AI" ? "Talk to a Human" : "Back to AI assistant"}
               </button>
             )}
-            <a href="mailto:appsupport@galaxyweblinks.com">Email support</a>
+            {messages.length > 0 &&
+              (supportStatus === "AI" || supportStatus === "CLOSED") && (
+                <button
+                  type="button"
+                  className="smart-donate-chatbot__text-button"
+                  onClick={startNewChat}
+                  disabled={isSending}
+                >
+                  New chat
+                </button>
+              )}
           </footer>
         </section>
       )}

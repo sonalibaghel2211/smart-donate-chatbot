@@ -442,28 +442,91 @@ model BackgroundJob {
 }
 
 model ChatConversation {
-  id        String        @id @default(uuid())
-  shop      String
-  createdAt DateTime      @default(now())
-  updatedAt DateTime      @updatedAt
-  expiresAt DateTime
-  messages  ChatMessage[]
+  id                    String                    @id @default(uuid())
+  shop                  String
+  status                String                    @default("AI")
+  assignedAgentId       String?
+  lastCustomerMessageAt DateTime?
+  lastAgentMessageAt    DateTime?
+  aiRequestToken        String?
+  aiRequestExpiresAt    DateTime?
+  createdAt             DateTime                  @default(now())
+  updatedAt             DateTime                  @updatedAt
+  expiresAt             DateTime
+  messages              ChatMessage[]
+  assignedAgent         SupportAgent?             @relation("AssignedConversations", fields: [assignedAgentId], references: [id], onDelete: SetNull)
+  agentReads            SupportConversationRead[]
 
+  @@index([assignedAgentId])
   @@index([shop, expiresAt])
   @@index([expiresAt])
+  @@index([status, assignedAgentId, updatedAt])
 }
 
 model ChatMessage {
   id             String           @id @default(uuid())
   conversationId String
   role           String
+  mode           String           @default("AI")
   content        String           @db.Text
+  senderAgentId  String?
   handoff        Boolean          @default(false)
   suggestedPage  String?
   createdAt      DateTime         @default(now())
   conversation   ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderAgent    SupportAgent?    @relation(fields: [senderAgentId], references: [id], onDelete: SetNull)
 
   @@index([conversationId, createdAt])
+  @@index([senderAgentId])
+}
+
+model SupportAgent {
+  id                    String                    @id @default(uuid())
+  oidcSubject           String                    @unique
+  email                 String                    @unique
+  name                  String
+  createdAt             DateTime                  @default(now())
+  updatedAt             DateTime                  @updatedAt
+  sessions              SupportAgentSession[]
+  assignedConversations ChatConversation[]        @relation("AssignedConversations")
+  messages              ChatMessage[]
+  conversationReads     SupportConversationRead[]
+}
+
+model SupportAgentSession {
+  id        String       @id @default(uuid())
+  agentId   String
+  tokenHash String       @unique
+  expiresAt DateTime
+  createdAt DateTime     @default(now())
+  agent     SupportAgent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId, expiresAt])
+  @@index([expiresAt])
+}
+
+model SupportAuthState {
+  id           String    @id @default(uuid())
+  stateHash    String    @unique
+  pkceVerifier String    @db.VarChar(191)
+  nonce        String    @db.VarChar(191)
+  expiresAt    DateTime
+  consumedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([expiresAt])
+}
+
+model SupportConversationRead {
+  id             String           @id @default(uuid())
+  conversationId String
+  agentId        String
+  lastReadAt     DateTime         @default(now())
+  conversation   ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  agent          SupportAgent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, agentId])
+  @@index([agentId, lastReadAt])
 }
 
 model ChatbotRateLimit {
@@ -475,8 +538,9 @@ model ChatbotRateLimit {
 model ChatbotRateLimitEvent {
   id        String           @id @default(uuid())
   shop      String
+  channel   String           @default("AI")
   createdAt DateTime         @default(now())
   rateLimit ChatbotRateLimit @relation(fields: [shop], references: [shop], onDelete: Cascade)
 
-  @@index([shop, createdAt])
+  @@index([shop, channel, createdAt])
 }

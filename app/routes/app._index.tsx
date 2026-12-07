@@ -338,11 +338,7 @@ export default function Index() {
   };
 
   const handleContactSupport = () => {
-    if (window.Tawk_API?.maximize) {
-      window.Tawk_API.maximize();
-    } else {
-      shopify.toast.show("Support chat is loading...", { duration: 3000 });
-    }
+    window.dispatchEvent(new Event("smart-donate:open-chat"));
   };
 
   return (

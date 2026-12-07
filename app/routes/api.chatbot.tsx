@@ -1,4 +1,5 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import { randomUUID } from "node:crypto";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
 import {
@@ -18,8 +19,21 @@ import {
 import {
   CHATBOT_RATE_LIMIT_MAX,
   CHATBOT_RATE_LIMIT_WINDOW_MS,
+  CHATBOT_RATE_LIMIT_CHANNEL,
+  HUMAN_SUPPORT_RATE_LIMIT_MAX,
   getRateLimitRetryAfter,
 } from "../utils/chatbot-rate-limit";
+import {
+  CHAT_SUPPORT_SYSTEM_MESSAGE,
+  CHAT_SUPPORT_STATUS,
+  isKnownChatSupportStatus,
+  isHumanSupportStatus,
+} from "../utils/chatbot-support";
+import {
+  chatMessageBeforeWhere,
+  decodeChatMessageCursor,
+  encodeChatMessageCursor,
+} from "../utils/chat-pagination";
 
 const JSON_HEADERS = {
   "Content-Type": "application/json",
@@ -28,7 +42,113 @@ const JSON_HEADERS = {
 const MAX_MESSAGE_LENGTH = 1000;
 const MAX_REQUEST_BYTES = 16_000;
 const CHAT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const AI_REQUEST_LEASE_MS = 75_000;
 const CONTEXT_MESSAGE_COUNT = 12;
+const activeGeminiRequests = new Map<string, AbortController>();
+
+function geminiRequestKey(shop: string, conversationId: string) {
+  return `${shop}:${conversationId}`;
+}
+
+function abortGeminiRequest(shop: string, conversationId: string) {
+  activeGeminiRequests
+    .get(geminiRequestKey(shop, conversationId))
+    ?.abort(new Error("HUMAN_SUPPORT_TAKEOVER"));
+}
+
+async function releaseGeminiRequest(
+  shop: string,
+  conversationId: string | undefined,
+  token: string | null,
+  controller: AbortController,
+) {
+  if (conversationId) {
+    const key = geminiRequestKey(shop, conversationId);
+    if (activeGeminiRequests.get(key) === controller) {
+      activeGeminiRequests.delete(key);
+    }
+    if (token) {
+      try {
+        await prisma.chatConversation.updateMany({
+          where: { id: conversationId, shop, aiRequestToken: token },
+          data: { aiRequestToken: null, aiRequestExpiresAt: null },
+        });
+      } catch (error) {
+        console.error("[api.chatbot] Could not release AI request token:", error);
+      }
+    }
+  }
+}
+
+async function saveMessageAfterHumanHandoff(
+  shop: string,
+  conversationId: string,
+  message: string,
+) {
+  return prisma.$transaction(async (transaction) => {
+    const now = new Date();
+    const conversation = await transaction.chatConversation.findFirst({
+      where: {
+        id: conversationId,
+        shop,
+        status: {
+          in: [
+            CHAT_SUPPORT_STATUS.WAITING_FOR_AGENT,
+            CHAT_SUPPORT_STATUS.ACTIVE_HUMAN_SUPPORT,
+          ],
+        },
+        expiresAt: { gt: now },
+      },
+      select: { status: true },
+    });
+    if (!conversation) return null;
+
+    const updated = await transaction.chatConversation.updateMany({
+      where: {
+        id: conversationId,
+        shop,
+        status: conversation.status,
+        expiresAt: { gt: now },
+      },
+      data: {
+        lastCustomerMessageAt: now,
+        expiresAt: new Date(now.getTime() + CHAT_RETENTION_MS),
+      },
+    });
+    if (updated.count !== 1) return null;
+
+    await transaction.chatMessage.create({
+      data: {
+        conversationId,
+        role: "user",
+        mode: "HUMAN_SUPPORT",
+        content: message,
+        createdAt: now,
+      },
+    });
+    return conversation.status;
+  });
+}
+
+async function responseAfterHumanHandoff(
+  shop: string,
+  conversationId: string | undefined,
+  message: string,
+) {
+  if (!conversationId) return null;
+  const status = await saveMessageAfterHumanHandoff(
+    shop,
+    conversationId,
+    message,
+  );
+  if (!status) return null;
+  return jsonResponse({
+    status,
+    conversationId,
+    delivered: true,
+    handoff: true,
+  });
+}
 
 function jsonResponse(
   body: object,
@@ -99,7 +219,16 @@ function isChatbotActionKey(value: string): value is ChatbotActionKey {
   return Object.hasOwn(CHATBOT_ACTIONS, value);
 }
 
-async function reserveShopRequest(shop: string, now: Date) {
+async function reserveShopRequest(
+  shop: string,
+  now: Date,
+  channel: (typeof CHATBOT_RATE_LIMIT_CHANNEL)[keyof typeof CHATBOT_RATE_LIMIT_CHANNEL] =
+    CHATBOT_RATE_LIMIT_CHANNEL.AI,
+) {
+  const limit =
+    channel === CHATBOT_RATE_LIMIT_CHANNEL.HUMAN_SUPPORT
+      ? HUMAN_SUPPORT_RATE_LIMIT_MAX
+      : CHATBOT_RATE_LIMIT_MAX;
   const resetBefore = new Date(now.getTime() - CHATBOT_RATE_LIMIT_WINDOW_MS);
   return prisma.$transaction(async (transaction) => {
     // Updating this shop row serializes each rolling-window check and insert.
@@ -110,20 +239,21 @@ async function reserveShopRequest(shop: string, now: Date) {
     });
 
     const recentRequests = await transaction.chatbotRateLimitEvent.findMany({
-      where: { shop, createdAt: { gt: resetBefore, lte: now } },
+      where: { shop, channel, createdAt: { gt: resetBefore, lte: now } },
       orderBy: { createdAt: "asc" },
-      take: CHATBOT_RATE_LIMIT_MAX,
+      take: limit,
       select: { createdAt: true },
     });
 
     const retryAfter = getRateLimitRetryAfter(
       recentRequests.map((request) => request.createdAt),
       now,
+      limit,
     );
     if (retryAfter !== null) return retryAfter;
 
     await transaction.chatbotRateLimitEvent.create({
-      data: { shop, createdAt: now },
+      data: { shop, channel, createdAt: now },
     });
     return null;
   });
@@ -134,9 +264,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const conversationId = new URL(request.url).searchParams.get(
     "conversationId",
   );
+  const before = decodeChatMessageCursor(
+    new URL(request.url).searchParams.get("before"),
+  );
 
   if (!conversationId || !isConversationId(conversationId)) {
     return jsonResponse({ error: "A valid conversation ID is required." }, 400);
+  }
+  if (!before.ok) {
+    return jsonResponse({ error: "Invalid history cursor." }, 400);
   }
 
   const now = new Date();
@@ -146,23 +282,38 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       shop: session.shop,
       expiresAt: { gt: now },
     },
-    include: {
-      messages: {
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        take: 40,
-      },
-    },
   });
 
   if (!conversation) {
     return jsonResponse({ error: "This conversation has expired." }, 404);
   }
 
+  const messagePage = await prisma.chatMessage.findMany({
+    where: {
+      conversationId: conversation.id,
+      ...chatMessageBeforeWhere(before.cursor),
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: 41,
+    include: { senderAgent: { select: { name: true } } },
+  });
+  const hasMore = messagePage.length > 40;
+  const messages = messagePage.slice(0, 40);
+
   return jsonResponse({
     conversationId: conversation.id,
-    messages: conversation.messages.reverse().map((message) => ({
+    status: conversation.status,
+    hasMore,
+    nextCursor:
+      hasMore && messages.length > 0
+        ? encodeChatMessageCursor(messages[messages.length - 1])
+        : null,
+    messages: messages.reverse().map((message) => ({
+      id: message.id,
       role: message.role,
       text: message.content,
+      senderName: message.senderAgent?.name ?? null,
+      createdAt: message.createdAt,
       handoff: message.handoff,
       actionKey:
         message.suggestedPage && isChatbotActionKey(message.suggestedPage)
@@ -185,6 +336,168 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     return jsonResponse({ error: "Send a valid JSON request." }, 400);
   }
 
+  if ("action" in payload && payload.action === "human") {
+    const rawConversationId =
+      "conversationId" in payload ? payload.conversationId : undefined;
+    if (
+      rawConversationId !== undefined &&
+      rawConversationId !== null &&
+      !isConversationId(rawConversationId)
+    ) {
+      return jsonResponse({ error: "A valid conversation ID is required." }, 400);
+    }
+
+    const now = new Date();
+    try {
+      const humanConversation = await prisma.$transaction(async (transaction) => {
+        let currentId =
+          typeof rawConversationId === "string" ? rawConversationId : undefined;
+        if (currentId) {
+          const current = await transaction.chatConversation.findFirst({
+            where: {
+              id: currentId,
+              shop: session.shop,
+              expiresAt: { gt: now },
+            },
+            select: { id: true, status: true },
+          });
+          if (!current) return { error: "This conversation has expired." } as const;
+          if (current.status === CHAT_SUPPORT_STATUS.CLOSED) {
+            return { error: "This support conversation is closed. Start a new chat." } as const;
+          }
+          if (!isKnownChatSupportStatus(current.status)) {
+            return { error: "This conversation has an unsupported status." } as const;
+          }
+          if (current.status !== CHAT_SUPPORT_STATUS.AI) {
+            return { conversationId: current.id, status: current.status } as const;
+          }
+          await transaction.chatConversation.update({
+            where: { id: current.id },
+            data: {
+              status: CHAT_SUPPORT_STATUS.WAITING_FOR_AGENT,
+              aiRequestToken: null,
+              aiRequestExpiresAt: null,
+              lastCustomerMessageAt: now,
+              expiresAt: new Date(Date.now() + CHAT_RETENTION_MS),
+            },
+          });
+        } else {
+          const created = await transaction.chatConversation.create({
+            data: {
+              shop: session.shop,
+              status: CHAT_SUPPORT_STATUS.WAITING_FOR_AGENT,
+              lastCustomerMessageAt: now,
+              expiresAt: new Date(Date.now() + CHAT_RETENTION_MS),
+            },
+            select: { id: true },
+          });
+          currentId = created.id;
+        }
+
+        await transaction.chatMessage.create({
+          data: {
+            conversationId: currentId,
+            role: "system",
+            mode: "HUMAN_SUPPORT",
+            content: CHAT_SUPPORT_SYSTEM_MESSAGE.WAITING_FOR_AGENT,
+            handoff: true,
+            createdAt: now,
+          },
+        });
+        return {
+          conversationId: currentId,
+          status: CHAT_SUPPORT_STATUS.WAITING_FOR_AGENT,
+        } as const;
+      });
+
+      if ("error" in humanConversation && humanConversation.error) {
+        return jsonResponse(
+          { error: humanConversation.error },
+          humanConversation.error.includes("closed") ||
+            humanConversation.error.includes("unsupported")
+            ? 409
+            : 404,
+        );
+      }
+      if ("conversationId" in humanConversation) {
+        abortGeminiRequest(session.shop, humanConversation.conversationId);
+      }
+      return jsonResponse({
+        ...humanConversation,
+        message:
+          humanConversation.status === CHAT_SUPPORT_STATUS.ACTIVE_HUMAN_SUPPORT
+            ? "A support agent is connected."
+            : "You are waiting for a support agent. You can continue messaging here.",
+      });
+    } catch (error) {
+      console.error("[api.chatbot] Could not start human support:", error);
+      return jsonResponse({ error: "Could not connect you to support. Please try again." }, 500);
+    }
+  }
+
+  if ("action" in payload && payload.action === "ai") {
+    const aiConversationId =
+      "conversationId" in payload ? payload.conversationId : undefined;
+    if (!isConversationId(aiConversationId)) {
+      return jsonResponse({ error: "A valid conversation ID is required." }, 400);
+    }
+
+    const now = new Date();
+    try {
+      const returnedToAI = await prisma.$transaction(async (transaction) => {
+        const updated = await transaction.chatConversation.updateMany({
+          where: {
+            id: aiConversationId,
+            shop: session.shop,
+            status: {
+              in: [
+                CHAT_SUPPORT_STATUS.WAITING_FOR_AGENT,
+                CHAT_SUPPORT_STATUS.ACTIVE_HUMAN_SUPPORT,
+              ],
+            },
+            expiresAt: { gt: now },
+          },
+          data: {
+            status: CHAT_SUPPORT_STATUS.AI,
+            assignedAgentId: null,
+            aiRequestToken: null,
+            aiRequestExpiresAt: null,
+            expiresAt: new Date(now.getTime() + CHAT_RETENTION_MS),
+          },
+        });
+        if (updated.count !== 1) return false;
+
+        await transaction.chatMessage.create({
+          data: {
+            conversationId: aiConversationId,
+            role: "system",
+            mode: "HUMAN_SUPPORT",
+            content: CHAT_SUPPORT_SYSTEM_MESSAGE.RETURNED_TO_AI,
+            createdAt: now,
+          },
+        });
+        return true;
+      });
+
+      if (!returnedToAI) {
+        return jsonResponse(
+          { error: "This conversation cannot return to AI support." },
+          409,
+        );
+      }
+      return jsonResponse({
+        conversationId: aiConversationId,
+        status: CHAT_SUPPORT_STATUS.AI,
+      });
+    } catch (error) {
+      console.error("[api.chatbot] Could not return to AI support:", error);
+      return jsonResponse(
+        { error: "Could not return to AI support. Please try again." },
+        500,
+      );
+    }
+  }
+
   if ("action" in payload && payload.action === "clear") {
     if (
       !("conversationId" in payload) ||
@@ -196,8 +509,25 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       );
     }
 
+    const conversation = await prisma.chatConversation.findFirst({
+      where: {
+        id: payload.conversationId,
+        shop: session.shop,
+      },
+      select: { status: true },
+    });
+    if (conversation && conversation.status !== CHAT_SUPPORT_STATUS.AI) {
+      return jsonResponse(
+        { error: "Human support conversations cannot be deleted from chat." },
+        409,
+      );
+    }
     await prisma.chatConversation.deleteMany({
-      where: { id: payload.conversationId, shop: session.shop },
+      where: {
+        id: payload.conversationId,
+        shop: session.shop,
+        status: CHAT_SUPPORT_STATUS.AI,
+      },
     });
     return jsonResponse({ status: "success" });
   }
@@ -223,6 +553,93 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     !isConversationId(rawConversationId)
   ) {
     return jsonResponse({ error: "A valid conversation ID is required." }, 400);
+  }
+
+  const now = new Date();
+  let currentStatus: string = CHAT_SUPPORT_STATUS.AI;
+  if (conversationId) {
+    const conversation = await prisma.chatConversation.findFirst({
+      where: {
+        id: conversationId,
+        shop: session.shop,
+        expiresAt: { gt: now },
+      },
+      select: { id: true, status: true },
+    });
+    if (!conversation) {
+      return jsonResponse(
+        { error: "This conversation has expired. Start a new chat." },
+        404,
+      );
+    }
+    currentStatus = conversation.status;
+    if (!isKnownChatSupportStatus(currentStatus)) {
+      return jsonResponse({ error: "This conversation cannot be continued." }, 409);
+    }
+    if (currentStatus === CHAT_SUPPORT_STATUS.CLOSED) {
+      return jsonResponse(
+        { error: "This support conversation is closed. Start a new chat." },
+        409,
+      );
+    }
+  }
+
+  if (isHumanSupportStatus(currentStatus)) {
+    const retryAfter = await reserveShopRequest(
+      session.shop,
+      now,
+      CHATBOT_RATE_LIMIT_CHANNEL.HUMAN_SUPPORT,
+    );
+    if (retryAfter !== null) {
+      return jsonResponse(
+        {
+          error: `This store has reached the human-support limit of ${HUMAN_SUPPORT_RATE_LIMIT_MAX} messages per hour. Please try again later.`,
+        },
+        429,
+        { "Retry-After": String(retryAfter) },
+      );
+    }
+
+    try {
+      const saved = await prisma.$transaction(async (transaction) => {
+        const updated = await transaction.chatConversation.updateMany({
+          where: {
+            id: conversationId,
+            shop: session.shop,
+            status: currentStatus,
+            expiresAt: { gt: new Date() },
+          },
+          data: {
+            lastCustomerMessageAt: now,
+            expiresAt: new Date(Date.now() + CHAT_RETENTION_MS),
+          },
+        });
+        if (updated.count !== 1) {
+          throw new Error("Support conversation changed before message save.");
+        }
+        await transaction.chatMessage.create({
+          data: {
+            conversationId: conversationId!,
+            role: "user",
+            mode: "HUMAN_SUPPORT",
+            content: message.trim(),
+            createdAt: now,
+          },
+        });
+        return true;
+      });
+      return jsonResponse({
+        status: currentStatus,
+        conversationId,
+        delivered: saved,
+      });
+    } catch (error) {
+      console.error("[api.chatbot] Could not save human-support message:", error);
+      return jsonResponse(
+        { error: "Your message could not be delivered to support. Please try again." },
+        500,
+      );
+    }
   }
 
   if (containsSensitiveDetails(message)) {
@@ -251,24 +668,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     );
   }
 
-  const now = new Date();
-  if (conversationId) {
-    const conversation = await prisma.chatConversation.findFirst({
-      where: {
-        id: conversationId,
-        shop: session.shop,
-        expiresAt: { gt: now },
-      },
-      select: { id: true },
-    });
-    if (!conversation) {
-      return jsonResponse(
-        { error: "This conversation has expired. Start a new chat." },
-        404,
-      );
-    }
-  }
-
   const retryAfter = await reserveShopRequest(session.shop, now);
   if (retryAfter !== null) {
     return jsonResponse(
@@ -284,6 +683,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     ? await prisma.chatMessage.findMany({
         where: {
           conversationId,
+          mode: "AI",
+          role: { in: ["user", "assistant"] },
           conversation: {
             is: { shop: session.shop, expiresAt: { gt: now } },
           },
@@ -305,6 +706,38 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     })),
     { role: "user", parts: [{ text: message.trim() }] },
   ];
+
+  const aiRequestToken = conversationId ? randomUUID() : null;
+  const aiController = new AbortController();
+  if (conversationId && aiRequestToken) {
+    const staleRequestBefore = new Date(Date.now() - AI_REQUEST_LEASE_MS);
+    const claimed = await prisma.chatConversation.updateMany({
+      where: {
+        id: conversationId,
+        shop: session.shop,
+        status: CHAT_SUPPORT_STATUS.AI,
+        expiresAt: { gt: now },
+        OR: [
+          { aiRequestToken: null },
+          { aiRequestExpiresAt: { lt: staleRequestBefore } },
+        ],
+      },
+      data: {
+        aiRequestToken,
+        aiRequestExpiresAt: new Date(Date.now() + AI_REQUEST_LEASE_MS),
+      },
+    });
+    if (claimed.count !== 1) {
+      return jsonResponse(
+        { error: "Another assistant response is already in progress." },
+        409,
+      );
+    }
+    activeGeminiRequests.set(
+      geminiRequestKey(session.shop, conversationId),
+      aiController,
+    );
+  }
 
   const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash";
   let providerResponse: Response;
@@ -346,7 +779,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           "x-goog-api-key": apiKey,
         },
         body: requestBody,
-        signal: AbortSignal.timeout(20_000),
+        signal: AbortSignal.any([
+          aiController.signal,
+          AbortSignal.timeout(20_000),
+        ]),
       },
     );
 
@@ -357,6 +793,48 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     fallbackUsed = result.fallbackUsed;
   } catch (error) {
     console.error("[api.chatbot] Gemini request failed:", error);
+    const handoffResponse = await responseAfterHumanHandoff(
+      session.shop,
+      conversationId,
+      message.trim(),
+    );
+    if (handoffResponse) {
+      await releaseGeminiRequest(
+        session.shop,
+        conversationId,
+        aiRequestToken,
+        aiController,
+      );
+      return handoffResponse;
+    }
+    if (
+      aiController.signal.aborted &&
+      aiController.signal.reason instanceof Error &&
+      aiController.signal.reason.message === "HUMAN_SUPPORT_TAKEOVER"
+    ) {
+      const response = await responseAfterHumanHandoff(
+        session.shop,
+        conversationId,
+        message.trim(),
+      );
+      await releaseGeminiRequest(
+        session.shop,
+        conversationId,
+        aiRequestToken,
+        aiController,
+      );
+      if (response) return response;
+      return jsonResponse(
+        { error: "AI support ended before the response was ready." },
+        409,
+      );
+    }
+    await releaseGeminiRequest(
+      session.shop,
+      conversationId,
+      aiRequestToken,
+      aiController,
+    );
     return jsonResponse(
       {
         error:
@@ -383,6 +861,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         : providerResponse.status === 503
           ? 503
           : 502;
+    const handoffResponse = await responseAfterHumanHandoff(
+      session.shop,
+      conversationId,
+      message.trim(),
+    );
+    await releaseGeminiRequest(
+      session.shop,
+      conversationId,
+      aiRequestToken,
+      aiController,
+    );
+    if (handoffResponse) return handoffResponse;
     return jsonResponse(
       {
         error:
@@ -402,6 +892,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     providerPayload = await providerResponse.json();
   } catch {
     console.error("[api.chatbot] Gemini returned invalid JSON.");
+    const handoffResponse = await responseAfterHumanHandoff(
+      session.shop,
+      conversationId,
+      message.trim(),
+    );
+    await releaseGeminiRequest(
+      session.shop,
+      conversationId,
+      aiRequestToken,
+      aiController,
+    );
+    if (handoffResponse) return handoffResponse;
     return jsonResponse(
       {
         error:
@@ -419,6 +921,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     console.error(
       "[api.chatbot] Gemini response did not match the support schema.",
     );
+    const handoffResponse = await responseAfterHumanHandoff(
+      session.shop,
+      conversationId,
+      message.trim(),
+    );
+    await releaseGeminiRequest(
+      session.shop,
+      conversationId,
+      aiRequestToken,
+      aiController,
+    );
+    if (handoffResponse) return handoffResponse;
     return jsonResponse(
       {
         error:
@@ -440,14 +954,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             where: {
               id: savedConversationId,
               shop: session.shop,
+              status: CHAT_SUPPORT_STATUS.AI,
+              aiRequestToken,
               expiresAt: { gt: new Date() },
             },
-            data: { expiresAt },
+            data: {
+              expiresAt,
+              aiRequestToken: null,
+              aiRequestExpiresAt: null,
+            },
           });
           if (updated.count !== 1) {
-            throw new Error(
-              "Chat conversation expired before the response was saved.",
-            );
+            throw new Error("Chat conversation changed before the response was saved.");
           }
         } else {
           const conversation = await transaction.chatConversation.create({
@@ -463,12 +981,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             {
               conversationId: savedConversationId,
               role: "user",
+              mode: "AI",
               content: message.trim(),
               createdAt: userMessageTime,
             },
             {
               conversationId: savedConversationId,
               role: "assistant",
+              mode: "AI",
               content: answer,
               handoff,
               suggestedPage: actionKey,
@@ -481,6 +1001,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       },
     );
 
+    await releaseGeminiRequest(
+      session.shop,
+      conversationId,
+      aiRequestToken,
+      aiController,
+    );
+
     return jsonResponse({
       answer,
       handoff,
@@ -489,6 +1016,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     });
   } catch (error) {
     console.error("[api.chatbot] Could not save chat exchange:", error);
+    const handoffResponse = await responseAfterHumanHandoff(
+      session.shop,
+      conversationId,
+      message.trim(),
+    );
+    await releaseGeminiRequest(
+      session.shop,
+      conversationId,
+      aiRequestToken,
+      aiController,
+    );
+    if (handoffResponse) return handoffResponse;
     return jsonResponse(
       {
         error:

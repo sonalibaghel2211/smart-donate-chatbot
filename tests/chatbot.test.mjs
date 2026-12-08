@@ -21,11 +21,11 @@ async function loadTypeScriptModule(relativePath) {
   return import(`data:text/javascript;base64,${encoded}`);
 }
 
-const [knowledge, rateLimit, actions, geminiResponse] = await Promise.all([
+const [knowledge, rateLimit, actions, groqResponse] = await Promise.all([
   loadTypeScriptModule("../app/utils/chatbot-knowledge.server.ts"),
   loadTypeScriptModule("../app/utils/chatbot-rate-limit.ts"),
   loadTypeScriptModule("../app/utils/chatbot-actions.ts"),
-  loadTypeScriptModule("../app/utils/chatbot-gemini.server.ts"),
+  loadTypeScriptModule("../app/utils/chatbot-groq.server.ts"),
 ]);
 
 test("sensitive shop, order, customer and donor details are blocked", () => {
@@ -119,22 +119,17 @@ test("chatbot navigation actions are restricted to internal app routes", () => {
   }
 });
 
-test("Gemini structured responses are parsed and actions remain allowlisted", () => {
-  const parsed = geminiResponse.parseGeminiChatResponse(
+test("Groq structured responses are parsed and actions remain allowlisted", () => {
+  const parsed = groqResponse.parseGroqChatResponse(
     {
-      candidates: [
+      choices: [
         {
-          content: {
-            parts: [
-              { text: "internal reasoning", thought: true },
-              {
-                text: JSON.stringify({
-                  answer: "Open the help page for setup instructions.",
-                  handoff: false,
-                  openPage: "help",
-                }),
-              },
-            ],
+          message: {
+            content: JSON.stringify({
+              answer: "Open the help page for setup instructions.",
+              handoff: false,
+              openPage: "help",
+            }),
           },
         },
       ],
@@ -148,54 +143,65 @@ test("Gemini structured responses are parsed and actions remain allowlisted", ()
     actionKey: "help",
   });
 
-  const unknownAction = geminiResponse.parseGeminiChatResponse(
+  const unknownAction = groqResponse.parseGroqChatResponse(
     {
-      candidates: [
+      choices: [
         {
-          content: {
-            parts: [
-              {
-                text: JSON.stringify({
-                  answer: "I can help with that.",
-                  handoff: false,
-                  openPage: "https://example.com",
-                }),
-              },
-            ],
+          message: {
+            content: JSON.stringify({
+              answer: "I can help with that.",
+              handoff: false,
+              openPage: "https://example.com",
+            }),
           },
         },
       ],
     },
     (value) => Object.hasOwn(actions.CHATBOT_ACTIONS, value),
   );
-  assert.equal(unknownAction?.actionKey, null);
+  assert.equal(unknownAction, null);
 });
 
-test("malformed and empty Gemini responses are rejected", () => {
+test("malformed, empty, and invalid-action Groq responses are rejected", () => {
   const isActionKey = (value) => Object.hasOwn(actions.CHATBOT_ACTIONS, value);
 
   assert.equal(
-    geminiResponse.parseGeminiChatResponse(
-      { candidates: [{ content: { parts: [{ text: "not JSON" }] } }] },
+    groqResponse.parseGroqChatResponse(
+      { choices: [{ message: { content: "not JSON" } }] },
       isActionKey,
     ),
     null,
   );
   assert.equal(
-    geminiResponse.parseGeminiChatResponse(
+    groqResponse.parseGroqChatResponse(
       {
-        candidates: [
+        choices: [
           {
-            content: {
-              parts: [
-                {
-                  text: JSON.stringify({
-                    answer: "  ",
-                    handoff: false,
-                    openPage: "none",
-                  }),
-                },
-              ],
+            message: {
+              content: JSON.stringify({
+                answer: "  ",
+                handoff: false,
+                openPage: "none",
+              }),
+            },
+          },
+        ],
+      },
+      isActionKey,
+    ),
+    null,
+  );
+  assert.equal(
+    groqResponse.parseGroqChatResponse(
+      {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                answer: "Answer",
+                handoff: false,
+                openPage: "not-allowlisted",
+              }),
             },
           },
         ],
@@ -206,103 +212,87 @@ test("malformed and empty Gemini responses are rejected", () => {
   );
 });
 
-test("Gemini 503 falls back to a stable supported model", async () => {
-  const requestedModels = [];
-  const result = await geminiResponse.requestGeminiWithFallback(
-    "gemini-3.8-flash",
+test("Groq retries a 503 once using the configured model", async () => {
+  const requests = [];
+  const result = await groqResponse.requestGroqWithRetry(
+    "openai/gpt-oss-120b",
     async (model) => {
-      requestedModels.push(model);
-      return new Response(null, {
-        status: model === "gemini-3.5-flash-lite" ? 200 : 503,
-      });
+      requests.push(model);
+      return new Response(null, { status: requests.length === 1 ? 503 : 200 });
     },
   );
 
-  assert.deepEqual(requestedModels, [
-    "gemini-3.8-flash",
-    "gemini-3.5-flash-lite",
-  ]);
-  assert.equal(result.model, "gemini-3.5-flash-lite");
+  assert.deepEqual(requests, ["openai/gpt-oss-120b", "openai/gpt-oss-120b"]);
+  assert.equal(result.model, "openai/gpt-oss-120b");
   assert.equal(result.response.status, 200);
-  assert.equal(result.fallbackUsed, true);
+  assert.equal(result.retried, true);
 });
 
-test("Gemini tries the last fallback after the first fallback times out", async () => {
-  const requestedModels = [];
-  const result = await geminiResponse.requestGeminiWithFallback(
-    "gemini-3.8-flash",
+test("Groq retries one timeout using the configured model", async () => {
+  const requests = [];
+  const result = await groqResponse.requestGroqWithRetry(
+    "openai/gpt-oss-120b",
     async (model) => {
-      requestedModels.push(model);
-      if (model === "gemini-3.5-flash-lite") {
-        throw new DOMException("Request timed out", "TimeoutError");
-      }
-      return new Response(null, {
-        status: model === "gemini-3.8-flash" ? 503 : 200,
-      });
-    },
-  );
-
-  assert.deepEqual(requestedModels, [
-    "gemini-3.8-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-3.6-flash",
-  ]);
-  assert.equal(result.model, "gemini-3.6-flash");
-  assert.equal(result.response.status, 200);
-  assert.equal(result.fallbackUsed, true);
-});
-
-test("Gemini does not switch models for non-503 provider errors", async () => {
-  const requestedModels = [];
-  const result = await geminiResponse.requestGeminiWithFallback(
-    "gemini-3.8-flash",
-    async (model) => {
-      requestedModels.push(model);
-      return new Response(null, { status: 429 });
-    },
-  );
-
-  assert.deepEqual(requestedModels, ["gemini-3.8-flash"]);
-  assert.equal(result.model, "gemini-3.8-flash");
-  assert.equal(result.response.status, 429);
-  assert.equal(result.fallbackUsed, false);
-});
-
-test("Gemini timeout falls back to the supported secondary model", async () => {
-  const requestedModels = [];
-  const result = await geminiResponse.requestGeminiWithFallback(
-    "gemini-3.8-flash",
-    async (model) => {
-      requestedModels.push(model);
-      if (model === "gemini-3.8-flash") {
-        throw new DOMException("Request timed out", "TimeoutError");
-      }
+      requests.push(model);
+      if (requests.length === 1) throw new DOMException("Request timed out", "TimeoutError");
       return new Response(null, { status: 200 });
     },
   );
 
-  assert.deepEqual(requestedModels, [
-    "gemini-3.8-flash",
-    "gemini-3.5-flash-lite",
-  ]);
-  assert.equal(result.model, "gemini-3.5-flash-lite");
+  assert.deepEqual(requests, ["openai/gpt-oss-120b", "openai/gpt-oss-120b"]);
+  assert.equal(result.model, "openai/gpt-oss-120b");
   assert.equal(result.response.status, 200);
-  assert.equal(result.fallbackUsed, true);
+  assert.equal(result.retried, true);
 });
 
-test("Gemini fallback preserves non-transient request failures", async () => {
+test("Groq does not retry a provider 429 response", async () => {
+  const requests = [];
+  const result = await groqResponse.requestGroqWithRetry(
+    "openai/gpt-oss-120b",
+    async (model) => {
+      requests.push(model);
+      return new Response(null, { status: 429 });
+    },
+  );
+
+  assert.deepEqual(requests, ["openai/gpt-oss-120b"]);
+  assert.equal(result.model, "openai/gpt-oss-120b");
+  assert.equal(result.response.status, 429);
+  assert.equal(result.retried, false);
+});
+
+test("Groq does not retry after handoff cancels the request", async () => {
+  const requests = [];
+  const controller = new AbortController();
+  await assert.rejects(
+    groqResponse.requestGroqWithRetry(
+      "openai/gpt-oss-120b",
+      async (model) => {
+        requests.push(model);
+        controller.abort(new Error("HUMAN_SUPPORT_TAKEOVER"));
+        throw new DOMException("The operation was aborted", "AbortError");
+      },
+      controller.signal,
+    ),
+    (error) => error.name === "AbortError",
+  );
+
+  assert.deepEqual(requests, ["openai/gpt-oss-120b"]);
+});
+
+test("Groq retry preserves non-transient request failures", async () => {
   const failure = new Error("Request setup failed");
-  const requestedModels = [];
+  const requests = [];
 
   await assert.rejects(
-    geminiResponse.requestGeminiWithFallback(
-      "gemini-3.8-flash",
+    groqResponse.requestGroqWithRetry(
+      "openai/gpt-oss-120b",
       async (model) => {
-        requestedModels.push(model);
+        requests.push(model);
         throw failure;
       },
     ),
     failure,
   );
-  assert.deepEqual(requestedModels, ["gemini-3.8-flash"]);
+  assert.deepEqual(requests, ["openai/gpt-oss-120b"]);
 });

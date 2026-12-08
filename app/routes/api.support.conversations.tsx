@@ -86,7 +86,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     return Response.json({ error: "Invalid support request." }, { status: 400 });
   }
 
-  if (payload.action !== "assign" && payload.action !== "status") {
+  if (
+    payload.action !== "assign" &&
+    payload.action !== "status" &&
+    payload.action !== "join"
+  ) {
     return Response.json({ error: "Unknown support action." }, { status: 400 });
   }
 
@@ -123,7 +127,16 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
     let assignedAgentId = conversation.assignedAgentId;
     let nextStatus = conversation.status;
-    if (payload.action === "assign") {
+    if (payload.action === "join") {
+      if (
+        conversation.status === CHAT_SUPPORT_STATUS.CLOSED ||
+        (conversation.assignedAgentId && conversation.assignedAgentId !== agent.id)
+      ) {
+        return { error: "assigned_elsewhere" } as const;
+      }
+      assignedAgentId = agent.id;
+      nextStatus = CHAT_SUPPORT_STATUS.ACTIVE_HUMAN_SUPPORT;
+    } else if (payload.action === "assign") {
       assignedAgentId =
         "agentId" in payload
           ? (payload.agentId as string | null)
@@ -137,9 +150,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       ) {
         return { error: "agent_not_found" } as const;
       }
+      // Assignment routes the request to an agent; it does not imply they
+      // have opened or joined it. Only an explicit join or first reply does.
       nextStatus =
-        assignedAgentId && conversation.status !== CHAT_SUPPORT_STATUS.CLOSED
-          ? CHAT_SUPPORT_STATUS.ACTIVE_HUMAN_SUPPORT
+        conversation.status === CHAT_SUPPORT_STATUS.ACTIVE_HUMAN_SUPPORT &&
+        assignedAgentId !== conversation.assignedAgentId
+          ? CHAT_SUPPORT_STATUS.WAITING_FOR_AGENT
           : !assignedAgentId &&
               conversation.status === CHAT_SUPPORT_STATUS.ACTIVE_HUMAN_SUPPORT
             ? CHAT_SUPPORT_STATUS.WAITING_FOR_AGENT

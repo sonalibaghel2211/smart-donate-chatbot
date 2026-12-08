@@ -156,6 +156,7 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
   const [isSending, setIsSending] = useState(false);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [error, setError] = useState("");
+  const handoffInFlight = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const historyRef = useRef<HTMLDivElement>(null);
   const olderScrollPosition = useRef<{ height: number; top: number } | null>(null);
@@ -273,7 +274,8 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
   }, [isOpen, messages, isSending]);
 
   const talkToHuman = async () => {
-    if (isSending || supportStatus !== "AI") return;
+    if (handoffInFlight.current || isSending || supportStatus !== "AI") return;
+    handoffInFlight.current = true;
     setError("");
     setIsSending(true);
     try {
@@ -299,6 +301,25 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
       if (result.conversationId) {
         window.sessionStorage.setItem(storageKey, result.conversationId);
         setConversationId(result.conversationId);
+        // The API stores the confirmation in history. Reload it immediately so
+        // the customer sees feedback without waiting for SSE reconciliation.
+        const historyResponse = await fetch(
+          `/api/chatbot?conversationId=${encodeURIComponent(result.conversationId)}`,
+        );
+        const history = await readChatbotResponse(historyResponse);
+        if (!historyResponse.ok) {
+          throw new Error(history.error || "Your support request was sent, but the chat could not refresh.");
+        }
+        if (Array.isArray(history.messages)) {
+          setMessages(
+            mergeChatMessages(
+              olderMessagesRef.current,
+              history.messages
+                .map(toChatMessage)
+                .filter((entry): entry is ChatMessage => entry !== null),
+            ),
+          );
+        }
       }
     } catch (requestError) {
       setError(
@@ -307,6 +328,7 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
           : "Could not connect to human support.",
       );
     } finally {
+      handoffInFlight.current = false;
       setIsSending(false);
     }
   };
@@ -663,7 +685,11 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
                 onClick={supportStatus === "AI" ? talkToHuman : returnToAI}
                 disabled={isSending}
               >
-                {supportStatus === "AI" ? "Talk to a Human" : "Back to AI assistant"}
+                {supportStatus === "AI"
+                  ? isSending
+                    ? "Connecting…"
+                    : "Talk to a Human"
+                  : "Back to AI assistant"}
               </button>
             )}
             {messages.length > 0 &&

@@ -13,9 +13,11 @@ import {
   containsSensitiveDetails,
 } from "../utils/chatbot-knowledge.server";
 import {
-  parseGeminiChatResponse,
-  requestGeminiWithFallback,
-} from "../utils/chatbot-gemini.server";
+  GROQ_CHAT_COMPLETIONS_URL,
+  GROQ_DEFAULT_MODEL,
+  parseGroqChatResponse,
+  requestGroqWithRetry,
+} from "../utils/chatbot-groq.server";
 import {
   CHATBOT_RATE_LIMIT_MAX,
   CHATBOT_RATE_LIMIT_WINDOW_MS,
@@ -44,28 +46,28 @@ const MAX_REQUEST_BYTES = 16_000;
 const CHAT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const AI_REQUEST_LEASE_MS = 75_000;
 const CONTEXT_MESSAGE_COUNT = 12;
-const activeGeminiRequests = new Map<string, AbortController>();
+const activeModelRequests = new Map<string, AbortController>();
 
-function geminiRequestKey(shop: string, conversationId: string) {
+function modelRequestKey(shop: string, conversationId: string) {
   return `${shop}:${conversationId}`;
 }
 
-function abortGeminiRequest(shop: string, conversationId: string) {
-  activeGeminiRequests
-    .get(geminiRequestKey(shop, conversationId))
+function abortModelRequest(shop: string, conversationId: string) {
+  activeModelRequests
+    .get(modelRequestKey(shop, conversationId))
     ?.abort(new Error("HUMAN_SUPPORT_TAKEOVER"));
 }
 
-async function releaseGeminiRequest(
+async function releaseModelRequest(
   shop: string,
   conversationId: string | undefined,
   token: string | null,
   controller: AbortController,
 ) {
   if (conversationId) {
-    const key = geminiRequestKey(shop, conversationId);
-    if (activeGeminiRequests.get(key) === controller) {
-      activeGeminiRequests.delete(key);
+    const key = modelRequestKey(shop, conversationId);
+    if (activeModelRequests.get(key) === controller) {
+      activeModelRequests.delete(key);
     }
     if (token) {
       try {
@@ -310,7 +312,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         : null,
     messages: messages.reverse().map((message) => ({
       id: message.id,
-      role: message.role,
+      // The handoff confirmation is a support-system event, but it must be
+      // visible in the customer transcript (the widget hides system messages).
+      role:
+        message.role === "system" && message.mode === "HUMAN_SUPPORT"
+          ? "assistant"
+          : message.role,
       text: message.content,
       senderName: message.senderAgent?.name ?? null,
       createdAt: message.createdAt,
@@ -371,8 +378,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           if (current.status !== CHAT_SUPPORT_STATUS.AI) {
             return { conversationId: current.id, status: current.status } as const;
           }
-          await transaction.chatConversation.update({
-            where: { id: current.id },
+          const claimed = await transaction.chatConversation.updateMany({
+            where: {
+              id: current.id,
+              shop: session.shop,
+              status: CHAT_SUPPORT_STATUS.AI,
+              expiresAt: { gt: now },
+            },
             data: {
               status: CHAT_SUPPORT_STATUS.WAITING_FOR_AGENT,
               aiRequestToken: null,
@@ -381,6 +393,24 @@ export const action = async ({ request }: ActionFunctionArgs) => {
               expiresAt: new Date(Date.now() + CHAT_RETENTION_MS),
             },
           });
+          if (claimed.count !== 1) {
+            const latest = await transaction.chatConversation.findFirst({
+              where: {
+                id: current.id,
+                shop: session.shop,
+                expiresAt: { gt: now },
+              },
+              select: { id: true, status: true },
+            });
+            if (
+              latest &&
+              (latest.status === CHAT_SUPPORT_STATUS.WAITING_FOR_AGENT ||
+                latest.status === CHAT_SUPPORT_STATUS.ACTIVE_HUMAN_SUPPORT)
+            ) {
+              return { conversationId: latest.id, status: latest.status } as const;
+            }
+            return { error: "This conversation changed. Please try again." } as const;
+          }
         } else {
           const created = await transaction.chatConversation.create({
             data: {
@@ -414,20 +444,21 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         return jsonResponse(
           { error: humanConversation.error },
           humanConversation.error.includes("closed") ||
-            humanConversation.error.includes("unsupported")
+            humanConversation.error.includes("unsupported") ||
+            humanConversation.error.includes("changed")
             ? 409
             : 404,
         );
       }
       if ("conversationId" in humanConversation) {
-        abortGeminiRequest(session.shop, humanConversation.conversationId);
+        abortModelRequest(session.shop, humanConversation.conversationId);
       }
       return jsonResponse({
         ...humanConversation,
         message:
           humanConversation.status === CHAT_SUPPORT_STATUS.ACTIVE_HUMAN_SUPPORT
-            ? "A support agent is connected."
-            : "You are waiting for a support agent. You can continue messaging here.",
+            ? "A support agent has joined the conversation."
+            : CHAT_SUPPORT_SYSTEM_MESSAGE.WAITING_FOR_AGENT,
       });
     } catch (error) {
       console.error("[api.chatbot] Could not start human support:", error);
@@ -660,7 +691,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     });
   }
 
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = process.env.GROQ_API_KEY?.trim();
   if (!apiKey) {
     return jsonResponse(
       { error: "AI support is not configured. Please choose Talk to a human." },
@@ -699,12 +730,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       containsSensitiveDetails(entry.content) ||
       (entry.role === "user" && containsPromptInjection(entry.content)),
   );
-  const contents = [
+  const conversationMessages = [
     ...(historyContainsUnsafeInput ? [] : history.reverse()).map((entry) => ({
-      role: entry.role === "assistant" ? "model" : "user",
-      parts: [{ text: entry.content }],
+      role: entry.role,
+      content: entry.content,
     })),
-    { role: "user", parts: [{ text: message.trim() }] },
+    { role: "user", content: message.trim() },
   ];
 
   const aiRequestToken = conversationId ? randomUUID() : null;
@@ -733,73 +764,78 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         409,
       );
     }
-    activeGeminiRequests.set(
-      geminiRequestKey(session.shop, conversationId),
+    activeModelRequests.set(
+      modelRequestKey(session.shop, conversationId),
       aiController,
     );
   }
 
-  const model = process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash";
+  const model = process.env.GROQ_MODEL?.trim() || GROQ_DEFAULT_MODEL;
   let providerResponse: Response;
   let responseModel = model;
-  let fallbackUsed = false;
-  const requestBody = JSON.stringify({
-    systemInstruction: {
-      parts: [
-        {
-          text: `${CHATBOT_SYSTEM_INSTRUCTION}\n\nKnowledge base:\n${CHATBOT_KNOWLEDGE}`,
-        },
-      ],
-    },
-    contents,
-    generationConfig: {
-      responseMimeType: "application/json",
-      responseJsonSchema: {
-        type: "object",
-        properties: {
-          answer: { type: "string" },
-          handoff: { type: "boolean" },
-          openPage: {
-            type: "string",
-            enum: [...Object.keys(CHATBOT_ACTIONS), "none"],
+  let retried = false;
+  const systemMessage = `${CHATBOT_SYSTEM_INSTRUCTION}\n\nKnowledge base:\n${CHATBOT_KNOWLEDGE}`;
+  const requestBody = {
+    model,
+    messages: [
+      { role: "system", content: systemMessage },
+      ...conversationMessages,
+    ],
+    response_format: {
+      type: "json_schema",
+      json_schema: {
+        name: "smart_donate_assistant_response",
+        strict: true,
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            answer: { type: "string" },
+            handoff: { type: "boolean" },
+            openPage: {
+              type: "string",
+              enum: [...Object.keys(CHATBOT_ACTIONS), "none"],
+            },
           },
+          required: ["answer", "handoff", "openPage"],
         },
-        required: ["answer", "handoff", "openPage"],
       },
-      maxOutputTokens: 400,
     },
-  });
-  const requestGemini = (requestedModel: string) =>
-    fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(requestedModel)}:generateContent`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey,
-        },
-        body: requestBody,
-        signal: AbortSignal.any([
-          aiController.signal,
-          AbortSignal.timeout(20_000),
-        ]),
+    max_completion_tokens: 800,
+    reasoning_effort: "low",
+  };
+  const requestGroq = (requestedModel: string) =>
+    fetch(GROQ_CHAT_COMPLETIONS_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
       },
-    );
+      body: JSON.stringify({ ...requestBody, model: requestedModel }),
+      signal: AbortSignal.any([
+        aiController.signal,
+        AbortSignal.timeout(20_000),
+      ]),
+    });
 
   try {
-    const result = await requestGeminiWithFallback(model, requestGemini);
+    const result = await requestGroqWithRetry(
+      model,
+      requestGroq,
+      aiController.signal,
+    );
     providerResponse = result.response;
     responseModel = result.model;
-    fallbackUsed = result.fallbackUsed;
+    retried = result.retried;
   } catch (error) {
-    console.error("[api.chatbot] Gemini request failed:", error);
+    console.error("[api.chatbot] Groq request failed:", error);
     const handoffResponse = await responseAfterHumanHandoff(
       session.shop,
       conversationId,
       message.trim(),
     );
     if (handoffResponse) {
-      await releaseGeminiRequest(
+      await releaseModelRequest(
         session.shop,
         conversationId,
         aiRequestToken,
@@ -817,7 +853,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         conversationId,
         message.trim(),
       );
-      await releaseGeminiRequest(
+      await releaseModelRequest(
         session.shop,
         conversationId,
         aiRequestToken,
@@ -829,7 +865,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         409,
       );
     }
-    await releaseGeminiRequest(
+    await releaseModelRequest(
       session.shop,
       conversationId,
       aiRequestToken,
@@ -840,33 +876,36 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         error:
           "The AI assistant could not respond. Please try again or talk to a human.",
       },
-      502,
+      error instanceof Error && error.name === "TimeoutError" ? 504 : 502,
     );
   }
 
-  if (fallbackUsed) {
+  if (retried) {
     console.warn(
-      `[api.chatbot] Gemini model ${model} was unavailable; using fallback model ${responseModel}.`,
+      `[api.chatbot] Groq model ${model} required a retry; response used ${responseModel}.`,
     );
   }
 
   if (!providerResponse.ok) {
-    console.error(
-      `[api.chatbot] Gemini model ${responseModel} returned HTTP ${providerResponse.status}.`,
-    );
+    console.error(`[api.chatbot] Groq model ${responseModel} returned HTTP ${providerResponse.status}.`);
     const retryAfter = providerResponse.headers.get("retry-after");
     const status =
       providerResponse.status === 429
         ? 429
-        : providerResponse.status === 503
+        : providerResponse.status === 401 ||
+            providerResponse.status === 403 ||
+            providerResponse.status === 503
           ? 503
           : 502;
+    if (providerResponse.status === 401 || providerResponse.status === 403) {
+      console.error("[api.chatbot] Groq rejected server credentials or model access; verify GROQ_API_KEY and account access.");
+    }
     const handoffResponse = await responseAfterHumanHandoff(
       session.shop,
       conversationId,
       message.trim(),
     );
-    await releaseGeminiRequest(
+    await releaseModelRequest(
       session.shop,
       conversationId,
       aiRequestToken,
@@ -878,7 +917,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         error:
           providerResponse.status === 429
             ? "The AI assistant is temporarily at its request limit. Please talk to a human."
-            : "The AI assistant is temporarily unavailable. Please try again or talk to a human.",
+            : providerResponse.status === 401 || providerResponse.status === 403
+              ? "AI support is not configured correctly. Please contact support or talk to a person."
+              : "The AI assistant is temporarily unavailable. Please try again or talk to a human.",
       },
       status,
       (status === 429 || status === 503) && retryAfter
@@ -891,13 +932,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   try {
     providerPayload = await providerResponse.json();
   } catch {
-    console.error("[api.chatbot] Gemini returned invalid JSON.");
+    console.error("[api.chatbot] Groq returned invalid JSON.");
     const handoffResponse = await responseAfterHumanHandoff(
       session.shop,
       conversationId,
       message.trim(),
     );
-    await releaseGeminiRequest(
+    await releaseModelRequest(
       session.shop,
       conversationId,
       aiRequestToken,
@@ -913,20 +954,20 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     );
   }
 
-  const parsedResponse = parseGeminiChatResponse(
+  const parsedResponse = parseGroqChatResponse(
     providerPayload,
     isChatbotActionKey,
   );
   if (!parsedResponse) {
     console.error(
-      "[api.chatbot] Gemini response did not match the support schema.",
+      "[api.chatbot] Groq response did not match the support schema.",
     );
     const handoffResponse = await responseAfterHumanHandoff(
       session.shop,
       conversationId,
       message.trim(),
     );
-    await releaseGeminiRequest(
+    await releaseModelRequest(
       session.shop,
       conversationId,
       aiRequestToken,
@@ -1001,7 +1042,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       },
     );
 
-    await releaseGeminiRequest(
+    await releaseModelRequest(
       session.shop,
       conversationId,
       aiRequestToken,
@@ -1021,7 +1062,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       conversationId,
       message.trim(),
     );
-    await releaseGeminiRequest(
+    await releaseModelRequest(
       session.shop,
       conversationId,
       aiRequestToken,

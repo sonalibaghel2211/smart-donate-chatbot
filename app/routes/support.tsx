@@ -79,7 +79,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const agent = await getSupportAgent(request);
   const error = new URL(request.url).searchParams.get("error");
   return {
-    agent: agent ? { name: agent.name, email: agent.email } : null,
+    agent: agent ? { id: agent.id, name: agent.name, email: agent.email } : null,
     error,
   };
 };
@@ -410,6 +410,16 @@ export default function SupportDashboard() {
                   </select>
                 </label>
               </header>
+              {status === "WAITING_FOR_AGENT" &&
+                (!selected.assignedAgent || selected.assignedAgent.id === agent.id) && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void updateConversation({ action: "join" })}
+                  >
+                    {busy ? "Joining…" : "Join conversation"}
+                  </button>
+                )}
               <div className="support-messages" role="log" aria-live="polite">
                 {hasOlderMessages && (
                   <button

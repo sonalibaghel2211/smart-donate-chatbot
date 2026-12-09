@@ -95,8 +95,8 @@ export function isSupportAuthStateBound(request: Request, state: string) {
 }
 
 export async function finishSupportLogin(request: Request) {
-  const params = new URL(request.url).searchParams;
-  const state = params.get("state");
+  const requestUrl = new URL(request.url);
+  const state = requestUrl.searchParams.get("state");
   if (!state || !isSupportAuthStateBound(request, state)) return null;
 
   const storedState = await prisma.supportAuthState.findUnique({
@@ -122,7 +122,11 @@ export async function finishSupportLogin(request: Request) {
   if (consumed.count !== 1) return null;
 
   const config = await getOidcConfiguration();
-  const tokens = await oidc.authorizationCodeGrant(config, new URL(request.url), {
+  // The token exchange must use the same public callback URL as authorization.
+  // Behind a TLS-terminating proxy the incoming request URL may use HTTP.
+  const callbackUrl = new URL(requiredEnvironment("SUPPORT_OIDC_REDIRECT_URI"));
+  callbackUrl.search = requestUrl.search;
+  const tokens = await oidc.authorizationCodeGrant(config, callbackUrl, {
     pkceCodeVerifier: storedState.pkceVerifier,
     expectedState: state,
     expectedNonce: storedState.nonce,

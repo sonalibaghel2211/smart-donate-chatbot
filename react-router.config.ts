@@ -6,13 +6,9 @@ import type { Config } from "@react-router/dev/config";
 // HTTPS reverse proxy, so the server sees `http://...` while the browser sends
 // `Origin: https://smart-donate.galaxyweblinks.com` — every action was rejected
 // (plan change, campaign save, /auth/login).
-// The allowlist matches exact hostnames when the origins differ. Include both
-// public deployment hosts so they are available even in Docker builds where
-// SHOPIFY_APP_URL is supplied only at runtime.
-const productionHosts = [
-  "smart-donate.galaxyweblinks.com",
-  "smart-donate-chatbot-production.up.railway.app",
-];
+// Allow the app's own public host(s). Matching is by host only, so the
+// http/https difference behind the proxy no longer matters.
+const PRODUCTION_HOST = "smart-donate.galaxyweblinks.com";
 
 function hostFromUrl(value: string | undefined): string | undefined {
   if (!value) return undefined;
@@ -27,7 +23,5 @@ function hostFromUrl(value: string | undefined): string | undefined {
 const appHost = hostFromUrl(process.env.SHOPIFY_APP_URL);
 
 export default {
-  allowedActionOrigins: appHost && !productionHosts.includes(appHost)
-    ? [...productionHosts, appHost]
-    : productionHosts,
+  allowedActionOrigins: [PRODUCTION_HOST, ...(appHost && appHost !== PRODUCTION_HOST ? [appHost] : [])],
 } satisfies Config;

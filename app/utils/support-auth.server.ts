@@ -210,7 +210,7 @@ export async function requireSupportAgent(request: Request) {
 }
 
 export function assertSameOrigin(request: Request) {
-  if (!isSameOriginSupportRequest(request)) {
+  if (!isSameOriginSupportRequest(request, process.env.SUPPORT_OIDC_REDIRECT_URI?.trim())) {
     throw new Response(JSON.stringify({ error: "Invalid request origin." }), {
       status: 403,
       headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },

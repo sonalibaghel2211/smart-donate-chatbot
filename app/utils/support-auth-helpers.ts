@@ -29,10 +29,10 @@ export function readRequestCookie(request: Request, name: string) {
   return cookie?.slice(name.length + 1) || null;
 }
 
-export function isSameOriginSupportRequest(request: Request) {
+export function isSameOriginSupportRequest(request: Request, publicCallbackUrl?: string) {
   if (getSupportBearerToken(request) !== null) return true;
   const origin = request.headers.get("origin");
-  return Boolean(origin && origin === new URL(request.url).origin);
+  return Boolean(origin && origin === new URL(publicCallbackUrl || request.url).origin);
 }
 
 export function getSupportBearerToken(request: Request) {

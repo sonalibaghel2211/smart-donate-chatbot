@@ -619,6 +619,18 @@ test("agent assignment and status authorization helpers reject cross-origin cook
   assert.equal(auth.isSameOriginSupportRequest(sameOrigin), true);
   assert.equal(auth.isSameOriginSupportRequest(crossOrigin), false);
   assert.equal(auth.isSameOriginSupportRequest(bearerRequest), true);
+
+  const callbackUrl = "https://app.example/api/support/auth/callback";
+  const proxiedRequest = new Request("http://app.example/api/support/conversations", {
+    method: "POST",
+    headers: { Origin: "https://app.example" },
+  });
+  assert.equal(auth.isSameOriginSupportRequest(proxiedRequest, callbackUrl), true);
+  assert.equal(auth.isSameOriginSupportRequest(crossOrigin, callbackUrl), false);
+  const insecureOrigin = new Request(proxiedRequest, {
+    headers: { Origin: "http://app.example" },
+  });
+  assert.equal(auth.isSameOriginSupportRequest(insecureOrigin, callbackUrl), false);
 });
 
 test("SSE event fingerprints detect new messages within the same timestamp", async () => {

@@ -73,7 +73,7 @@ export default function Auth() {
           </div>
         ) : (
           <Form method="post">
-            <s-section heading="Log in to Smart Donate">
+            <s-section heading="Log in">
               <s-text-field
                 name="shop"
                 label="Shop domain"

@@ -204,6 +204,53 @@
   font: inherit;
 }
 
+.support-reply > .support-assist {
+  display: grid;
+  justify-content: stretch;
+  gap: 6px;
+}
+
+.support-assist__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.support-assist__row > span {
+  color: #616a75;
+  font-weight: 600;
+}
+
+.support-assist__row button {
+  padding: 4px 10px;
+  border-radius: 14px;
+  font-size: 12px;
+}
+
+.support-correction {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #c9b8d1;
+  border-radius: 8px;
+  background: #f9f6fb;
+}
+
+.support-correction__text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.support-assist__row .support-correction__use {
+  border-color: #6c4a79;
+  background: #6c4a79;
+  color: #fff;
+}
+
 .support-reply > div {
   display: flex;
   justify-content: flex-end;

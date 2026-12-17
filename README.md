@@ -113,7 +113,25 @@ Configure these server-side environment variables to enable the Groq-powered ass
 
 The API key is not included in this repository. Check the Groq project’s current model access, rate limits, billing, and data terms before enabling the assistant. The widget explains the 30-day chat retention and advises merchants not to submit private store, order, customer, or donor details; common emails, phone numbers, order/customer references, some names and street addresses, and store URLs are blocked server-side before a Groq request. Human-support messages go to the approved support team and are stored in the same conversation history. This detection is a safeguard, not a guarantee.
 
-The assistant does not use function calling or access Shopify or external tools. It sends the current question, up to 12 recent AI messages from that chat, and the static public help knowledge base to Groq using OpenAI-compatible chat completions and strict JSON Schema output. The configured model supports this structured-output mode. Recent history is omitted if it contains detected private details or an obvious prompt override. Successful chat messages are stored per shop with a 30-day retention period; merchants can clear an AI chat in the UI. AI and human support each have a separate per-shop rolling-hour rate limit. Schedule the authenticated `GET /api/cron/chatbot-cleanup` endpoint at least daily to delete expired conversations, old rate-limit events, expired agent sessions, and expired OIDC login states. The cleanup endpoint requires the shared `CRON_SECRET` bearer token.
+How a question is answered:
+
+1. **Written answer, no AI.** The question is compared with the help library in `app/utils/chatbot-help.server.ts`. A clear match returns that answer, and how-to answers also open a guided tour (`app/utils/chatbot-guides.ts`).
+2. **AI with search results (RAG).** If articles are related but none is a clear match, only those articles (up to 5) go to the AI. If the AI fails or is at its limit, the closest topics are offered instead.
+3. **Not covered.** Anything else gets a short reply that points to human support. No AI is used.
+
+Matching runs on the server's CPU with a small embedding model (about 23 MB, downloaded once from Hugging Face to `app_data/chatbot-models` and loaded at server start). Its runtime needs glibc, so it does not load on Alpine images such as the current Dockerfile's. There, keyword search picks the articles and most questions use the AI.
+
+To improve answers, add real merchant phrasings or correct the text in `chatbot-help.server.ts`, then run `npm run eval:chatbot`. No training is involved.
+
+Set `CHATBOT_AI_PROVIDER` to choose the AI: `groq` (default), `ollama` (a local model, set with `OLLAMA_URL` and `OLLAMA_MODEL`), or `off`.
+
+In the `/support` inbox, agents get draft replies from the same library, without AI. While they type, the whole reply is checked and a corrected version is offered. This uses no AI, sends nothing to a server and has no limit: Harper finds misspelled words in the browser, and the word lists and rules in `app/utils/reply-fixes.ts` fix spelling, grammar, word order and punctuation. To improve it, add shorthand, common words or sentences to the lists there.
+
+When the AI answers from one article, it returns that article's key, and the server opens the article's guide. That is how misspelled questions still get a guided tour.
+
+**Report a problem**, in the chat and on the Help page, starts a human support chat that includes the page the merchant is on. It appears in the `/support` inbox.
+
+The assistant does not use function calling or access Shopify or external tools. When the AI is needed, it sends the current question, up to 6 recent AI messages from that chat, and the related help articles to Groq using OpenAI-compatible chat completions and strict JSON Schema output. The configured model supports this structured-output mode. Recent history is omitted if it contains detected private details or an obvious prompt override. Successful chat messages are stored per shop with a 30-day retention period; merchants can clear an AI chat in the UI. AI and human support each have a separate per-shop rolling-hour rate limit. Schedule the authenticated `GET /api/cron/chatbot-cleanup` endpoint at least daily to delete expired conversations, old rate-limit events, expired agent sessions, and expired OIDC login states. The cleanup endpoint requires the shared `CRON_SECRET` bearer token.
 
 ### Human support agent configuration
 

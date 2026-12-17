@@ -500,7 +500,7 @@ export default function Index() {
         {/* --- GLOBAL CONTROL --- */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
           <s-box padding="large" background="base" borderWidth="base" borderRadius="large" borderColor="base">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div data-guide="app-status" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <s-stack gap="base">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                   <s-text type="strong">Global App Status</s-text>
@@ -519,7 +519,7 @@ export default function Index() {
           </s-box>
 
           <s-box padding="large" background="base" borderWidth="base" borderRadius="large" borderColor="base">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div data-guide="empty-cart" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <s-stack gap="base">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                   <s-text type="strong">Display Settings</s-text>

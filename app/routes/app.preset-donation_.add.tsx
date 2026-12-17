@@ -192,8 +192,46 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   };
 };
 
-export const action = async ({ request }: ActionFunctionArgs) => {
+/**
+ * Removes a campaign whose setup failed, so it doesn't stay in the list or use
+ * up the plan's campaign limit. Never throws: the original error matters more.
+ */
+async function removeUnfinishedCampaign(
+  admin: any,
+  campaignId: string,
+  shopifyProductId?: string,
+) {
+  if (shopifyProductId) {
+    try {
+      const response = await admin.graphql(
+        `#graphql
+        mutation deleteUnfinishedProduct($input: ProductDeleteInput!) {
+          productDelete(input: $input) {
+            deletedProductId
+            userErrors { field message }
+          }
+        }`,
+        { variables: { input: { id: shopifyProductId } } },
+      );
+      const json: any = await response.json();
+      const errors = json.errors ?? json.data?.productDelete?.userErrors ?? [];
+      if (errors.length > 0) {
+        console.error("Could not delete the unfinished product:", errors);
+      }
+    } catch (error) {
+      console.error("Could not delete the unfinished product:", error);
+    }
+  }
+  try {
+    await prisma.campaign.delete({ where: { id: campaignId } });
+  } catch (error) {
+    console.error("Could not remove the unfinished campaign:", error);
+  }
+}
 
+export const action = async ({ request }: ActionFunctionArgs) => {
+  // Undoes whatever has been created so far, if a later step fails.
+  let undoCreate = async () => {};
 
   try {
     const { session, admin } = await authenticate.admin(request);
@@ -313,7 +351,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     }
 
 
-    let campaign;
+    let campaign: Awaited<ReturnType<typeof prisma.campaign.create>>;
     try {
       // Using 'as any' to bypass the 'category' property existence lint issue
       const baseSlug = name.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "campaign";
@@ -349,8 +387,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         error: `Database save failed: ${dmError.message}`
       }, { status: 500 });
     }
-
-
+    undoCreate = () => removeUnfinishedCampaign(admin, campaign.id);
 
     const productResponse = await admin.graphql(
       `#graphql
@@ -388,11 +425,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     if (productJson.errors || (productJson.data?.productCreate?.userErrors || []).length > 0) {
       const errorMsg = productJson.errors?.[0]?.message || productJson.data?.productCreate?.userErrors?.[0]?.message || "Shopify product create failed";
       console.error("Shopify Creation Error:", errorMsg);
-      await prisma.campaign.delete({ where: { id: campaign.id } });
+      await undoCreate();
       return data({ success: false, error: errorMsg }, { status: 500 });
     }
 
     const shopifyProductId = productJson.data.productCreate.product.id;
+    undoCreate = () => removeUnfinishedCampaign(admin, campaign.id, shopifyProductId);
 
 
     // Shopify may auto-assign a taxonomy category on creation based on the
@@ -482,6 +520,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     const variantUserErrors = variantJson.data?.productVariantsBulkCreate?.userErrors || [];
     if (variantUserErrors.length > 0) {
       console.error("Variant Errors:", variantUserErrors);
+      await undoCreate();
       return data({ success: false, error: variantUserErrors[0].message }, { status: 500 });
     }
 
@@ -583,6 +622,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         donationAmounts: JSON.stringify(finalAmounts),
       },
     });
+    undoCreate = async () => {};
 
     if (isRecurringEnabled) {
       try {
@@ -601,6 +641,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       variantCount: variantIds.length,
     });
   } catch (error) {
+    await undoCreate();
     console.error("=== ERROR IN CAMPAIGN CREATION ===");
     console.error("Error type:", typeof error);
     console.error("Error:", error);
@@ -752,7 +793,7 @@ export default function AddCampaignPage() {
         </div>
       ) : (
         <div style={{ marginTop: '16px' }}>
-          <AddCampaign formData={formData} onFormChange={handleFormChange} currency={currency} locale={locale} canUseRecurringDonations={canUseRecurringDonations} />
+          <AddCampaign formData={formData} onFormChange={handleFormChange} currency={currency} locale={locale} canUseRecurringDonations={canUseRecurringDonations} onSave={handleSave} isSaving={isSubmitting} hasChanges={isDirty} saveError={submitError} />
         </div>
       )}
     </s-page>

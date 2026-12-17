@@ -306,7 +306,7 @@ export default function DonationActivity() {
                     </div>
                 )}
 
-                <div className="polaris-tabs">
+                <div className="polaris-tabs" data-guide="activity-filters">
                     <div className="polaris-tabs-list" role="tablist">
                         {[
                             { id: "all", label: "All" },
@@ -391,7 +391,7 @@ export default function DonationActivity() {
                     ) : (
                         <>
                             <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", background: "white" }}>
-                                <thead>
+                                <thead data-guide="activity-table">
                                     <tr style={{ borderBottom: "1px solid #EBEBEB" }}>
                                         <th style={{ padding: "12px 10px", fontWeight: "bold", fontSize: "13px" }}>Date</th>
                                         <th style={{ padding: "12px 10px", fontWeight: "bold", fontSize: "13px" }}>Order</th>

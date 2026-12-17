@@ -6,15 +6,20 @@ import {
   CHATBOT_ACTIONS,
   type ChatbotActionKey,
 } from "../utils/chatbot-actions";
+import { isChatbotGuideKey, type ChatbotGuideKey } from "../utils/chatbot-guides";
+import { HELP_ARTICLES, STARTER_ARTICLES } from "../utils/chatbot-help.server";
 import {
-  CHATBOT_KNOWLEDGE,
+  findHelp,
+  isFollowUp,
+  suggestedQuestions,
+} from "../utils/chatbot-matcher.server";
+import {
   CHATBOT_SYSTEM_INSTRUCTION,
   containsPromptInjection,
   containsSensitiveDetails,
 } from "../utils/chatbot-knowledge.server";
 import {
-  GROQ_CHAT_COMPLETIONS_URL,
-  GROQ_DEFAULT_MODEL,
+  getAiProvider,
   parseGroqChatResponse,
   requestGroqWithRetry,
 } from "../utils/chatbot-groq.server";
@@ -45,7 +50,10 @@ const MAX_MESSAGE_LENGTH = 1000;
 const MAX_REQUEST_BYTES = 16_000;
 const CHAT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const AI_REQUEST_LEASE_MS = 75_000;
-const CONTEXT_MESSAGE_COUNT = 12;
+const CONTEXT_MESSAGE_COUNT = 6;
+/** Covers the request and its one retry. */
+const AI_TIMEOUT_MS = 12_000;
+const SUGGESTION_COUNT = 3;
 const activeModelRequests = new Map<string, AbortController>();
 
 function modelRequestKey(shop: string, conversationId: string) {
@@ -217,6 +225,132 @@ function isConversationId(value: unknown): value is string {
   );
 }
 
+// Guides share the suggestedPage column with page actions, under a prefix.
+const GUIDE_PREFIX = "guide:";
+
+function storedGuideKey(suggestedPage: string | null): ChatbotGuideKey | null {
+  if (!suggestedPage?.startsWith(GUIDE_PREFIX)) return null;
+  const key = suggestedPage.slice(GUIDE_PREFIX.length);
+  return isChatbotGuideKey(key) ? key : null;
+}
+
+interface LocalReply {
+  answer: string;
+  handoff: boolean;
+  actionKey: ChatbotActionKey | null;
+  guideKey: ChatbotGuideKey | null;
+  suggestions: string[];
+}
+
+function articleReply(articleId: string): LocalReply {
+  const article = HELP_ARTICLES[articleId];
+  return {
+    answer: article.canEscalate
+      ? `${article.answer}\n\nIf that doesn't help, choose Talk to a Human.`
+      : article.answer,
+    handoff: false,
+    actionKey: article.actionKey ?? null,
+    guideKey: article.guideKey ?? null,
+    suggestions: suggestedQuestions(article.related ?? []),
+  };
+}
+
+function uncoveredReply(): LocalReply {
+  return {
+    answer:
+      "I don't have an answer for that. I can help with Smart Donate setup, campaigns, receipts, reports and plans. For anything else, choose Talk to a Human.",
+    handoff: true,
+    actionKey: null,
+    guideKey: null,
+    suggestions: suggestedQuestions(STARTER_ARTICLES).slice(0, SUGGESTION_COUNT),
+  };
+}
+
+/** Used when no AI answer is available for a question that is partly covered. */
+function closestTopicsReply(articleIds: string[]): LocalReply {
+  return {
+    answer:
+      "I'm not sure I understood. Is it one of these? If not, choose Talk to a Human.",
+    handoff: true,
+    actionKey: null,
+    guideKey: null,
+    suggestions: suggestedQuestions(articleIds).slice(0, SUGGESTION_COUNT),
+  };
+}
+
+/** Saves and returns a written reply. No AI request is made. */
+async function localResponse(
+  shop: string,
+  conversationId: string | undefined,
+  message: string,
+  reply: LocalReply,
+) {
+  const { answer, handoff, actionKey, guideKey } = reply;
+  try {
+    const savedId = await prisma.$transaction(async (transaction) => {
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + CHAT_RETENTION_MS);
+      let id = conversationId;
+      if (id) {
+        const updated = await transaction.chatConversation.updateMany({
+          where: {
+            id,
+            shop,
+            status: CHAT_SUPPORT_STATUS.AI,
+            expiresAt: { gt: now },
+          },
+          data: { expiresAt },
+        });
+        if (updated.count !== 1) return null;
+      } else {
+        const created = await transaction.chatConversation.create({
+          data: { shop, expiresAt },
+          select: { id: true },
+        });
+        id = created.id;
+      }
+      await transaction.chatMessage.createMany({
+        data: [
+          {
+            conversationId: id,
+            role: "user",
+            mode: "AI",
+            content: message,
+            createdAt: now,
+          },
+          {
+            conversationId: id,
+            role: "assistant",
+            mode: "AI",
+            content: answer,
+            handoff,
+            suggestedPage: guideKey ? `${GUIDE_PREFIX}${guideKey}` : actionKey,
+            createdAt: new Date(now.getTime() + 1),
+          },
+        ],
+      });
+      return id;
+    });
+    if (savedId) {
+      return jsonResponse({ ...reply, conversationId: savedId });
+    }
+    // The conversation moved to a person while the question was being matched.
+    return (
+      (await responseAfterHumanHandoff(shop, conversationId, message)) ??
+      jsonResponse({ error: "This conversation changed. Please try again." }, 409)
+    );
+  } catch (error) {
+    console.error("[api.chatbot] Could not save written answer:", error);
+    return jsonResponse(
+      {
+        error:
+          "Your response could not be saved. Please try again or talk to a human.",
+      },
+      500,
+    );
+  }
+}
+
 function isChatbotActionKey(value: string): value is ChatbotActionKey {
   return Object.hasOwn(CHATBOT_ACTIONS, value);
 }
@@ -326,6 +460,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         message.suggestedPage && isChatbotActionKey(message.suggestedPage)
           ? message.suggestedPage
           : null,
+      guideKey: storedGuideKey(message.suggestedPage),
     })),
   });
 };
@@ -691,15 +826,71 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     });
   }
 
-  const apiKey = process.env.GROQ_API_KEY?.trim();
-  if (!apiKey) {
+  const previousQuestion =
+    conversationId && isFollowUp(message)
+      ? await prisma.chatMessage.findFirst({
+          where: {
+            conversationId,
+            mode: "AI",
+            role: "user",
+            conversation: { is: { shop: session.shop } },
+          },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          select: { content: true },
+        })
+      : null;
+  const help = await findHelp(message, previousQuestion?.content);
+  const respondLocally = (reply: LocalReply) =>
+    localResponse(session.shop, conversationId, message.trim(), reply);
+
+  if (help.kind === "answer") {
+    return respondLocally(articleReply(help.articleIds[0]));
+  }
+  if (help.kind === "uncovered") return respondLocally(uncoveredReply());
+
+  const aiResponse = await askAi(
+    session.shop,
+    conversationId,
+    message,
+    help.articleIds,
+  );
+  // 409 means the conversation itself changed, so there is nothing to answer.
+  if (
+    aiResponse.ok ||
+    aiResponse.status === 409 ||
+    help.articleIds.length === 0
+  ) {
+    return aiResponse;
+  }
+  return respondLocally(closestTopicsReply(help.articleIds));
+};
+
+function articleContext(articleIds: string[]) {
+  return articleIds
+    .map((id) => {
+      const { questions, answer, actionKey } = HELP_ARTICLES[id];
+      return `## ${questions[0]}\nTopic key: ${id}\n${answer}${actionKey ? `\nPage key: ${actionKey}` : ""}`;
+    })
+    .join("\n\n");
+}
+
+/** Asks the AI, giving it only the help articles related to the question. */
+async function askAi(
+  shop: string,
+  conversationId: string | undefined,
+  message: string,
+  articleIds: string[],
+): Promise<Response> {
+  const now = new Date();
+  const provider = getAiProvider();
+  if (!provider) {
     return jsonResponse(
       { error: "AI support is not configured. Please choose Talk to a human." },
       503,
     );
   }
 
-  const retryAfter = await reserveShopRequest(session.shop, now);
+  const retryAfter = await reserveShopRequest(shop, now);
   if (retryAfter !== null) {
     return jsonResponse(
       {
@@ -717,7 +908,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           mode: "AI",
           role: { in: ["user", "assistant"] },
           conversation: {
-            is: { shop: session.shop, expiresAt: { gt: now } },
+            is: { shop, expiresAt: { gt: now } },
           },
         },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -745,7 +936,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     const claimed = await prisma.chatConversation.updateMany({
       where: {
         id: conversationId,
-        shop: session.shop,
+        shop,
         status: CHAT_SUPPORT_STATUS.AI,
         expiresAt: { gt: now },
         OR: [
@@ -765,16 +956,16 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       );
     }
     activeModelRequests.set(
-      modelRequestKey(session.shop, conversationId),
+      modelRequestKey(shop, conversationId),
       aiController,
     );
   }
 
-  const model = process.env.GROQ_MODEL?.trim() || GROQ_DEFAULT_MODEL;
+  const { model } = provider;
   let providerResponse: Response;
   let responseModel = model;
   let retried = false;
-  const systemMessage = `${CHATBOT_SYSTEM_INSTRUCTION}\n\nKnowledge base:\n${CHATBOT_KNOWLEDGE}`;
+  const systemMessage = `${CHATBOT_SYSTEM_INSTRUCTION}\n\nHelp articles:\n\n${articleContext(articleIds)}`;
   const requestBody = {
     model,
     messages: [
@@ -796,26 +987,25 @@ export const action = async ({ request }: ActionFunctionArgs) => {
               type: "string",
               enum: [...Object.keys(CHATBOT_ACTIONS), "none"],
             },
+            helpTopic: { type: "string", enum: [...articleIds, "none"] },
           },
-          required: ["answer", "handoff", "openPage"],
+          required: ["answer", "handoff", "openPage", "helpTopic"],
         },
       },
     },
     max_completion_tokens: 800,
-    reasoning_effort: "low",
+    ...provider.options,
   };
+  const deadline = AbortSignal.timeout(AI_TIMEOUT_MS);
   const requestGroq = (requestedModel: string) =>
-    fetch(GROQ_CHAT_COMPLETIONS_URL, {
+    fetch(provider.url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
+        ...provider.headers,
       },
       body: JSON.stringify({ ...requestBody, model: requestedModel }),
-      signal: AbortSignal.any([
-        aiController.signal,
-        AbortSignal.timeout(20_000),
-      ]),
+      signal: AbortSignal.any([aiController.signal, deadline]),
     });
 
   try {
@@ -830,13 +1020,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   } catch (error) {
     console.error("[api.chatbot] Groq request failed:", error);
     const handoffResponse = await responseAfterHumanHandoff(
-      session.shop,
+      shop,
       conversationId,
       message.trim(),
     );
     if (handoffResponse) {
       await releaseModelRequest(
-        session.shop,
+        shop,
         conversationId,
         aiRequestToken,
         aiController,
@@ -849,12 +1039,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       aiController.signal.reason.message === "HUMAN_SUPPORT_TAKEOVER"
     ) {
       const response = await responseAfterHumanHandoff(
-        session.shop,
+        shop,
         conversationId,
         message.trim(),
       );
       await releaseModelRequest(
-        session.shop,
+        shop,
         conversationId,
         aiRequestToken,
         aiController,
@@ -866,7 +1056,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       );
     }
     await releaseModelRequest(
-      session.shop,
+      shop,
       conversationId,
       aiRequestToken,
       aiController,
@@ -901,12 +1091,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       console.error("[api.chatbot] Groq rejected server credentials or model access; verify GROQ_API_KEY and account access.");
     }
     const handoffResponse = await responseAfterHumanHandoff(
-      session.shop,
+      shop,
       conversationId,
       message.trim(),
     );
     await releaseModelRequest(
-      session.shop,
+      shop,
       conversationId,
       aiRequestToken,
       aiController,
@@ -934,12 +1124,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   } catch {
     console.error("[api.chatbot] Groq returned invalid JSON.");
     const handoffResponse = await responseAfterHumanHandoff(
-      session.shop,
+      shop,
       conversationId,
       message.trim(),
     );
     await releaseModelRequest(
-      session.shop,
+      shop,
       conversationId,
       aiRequestToken,
       aiController,
@@ -963,12 +1153,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       "[api.chatbot] Groq response did not match the support schema.",
     );
     const handoffResponse = await responseAfterHumanHandoff(
-      session.shop,
+      shop,
       conversationId,
       message.trim(),
     );
     await releaseModelRequest(
-      session.shop,
+      shop,
       conversationId,
       aiRequestToken,
       aiController,
@@ -983,7 +1173,26 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     );
   }
 
-  const { answer, handoff, actionKey } = parsedResponse;
+  const { handoff } = parsedResponse;
+  // Only an article the AI was given can open a guide.
+  const topicId =
+    !handoff &&
+    parsedResponse.helpTopic &&
+    articleIds.includes(parsedResponse.helpTopic)
+      ? parsedResponse.helpTopic
+      : null;
+  const guideKey = topicId ? (HELP_ARTICLES[topicId].guideKey ?? null) : null;
+  const actionKey = guideKey ? null : parsedResponse.actionKey;
+  const suggestions = suggestedQuestions(
+    (topicId && HELP_ARTICLES[topicId].related) ||
+      articleIds.filter((id) => id !== topicId),
+  ).slice(0, SUGGESTION_COUNT);
+  // The chat shows plain text, so drop the bold marks some models add.
+  const plainAnswer = parsedResponse.answer.replaceAll("**", "");
+  const answer =
+    handoff && !/human/i.test(plainAnswer)
+      ? `${plainAnswer} Choose Talk to a Human and we'll help you.`
+      : plainAnswer;
 
   try {
     const expiresAt = new Date(Date.now() + CHAT_RETENTION_MS);
@@ -994,7 +1203,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           const updated = await transaction.chatConversation.updateMany({
             where: {
               id: savedConversationId,
-              shop: session.shop,
+              shop,
               status: CHAT_SUPPORT_STATUS.AI,
               aiRequestToken,
               expiresAt: { gt: new Date() },
@@ -1010,7 +1219,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           }
         } else {
           const conversation = await transaction.chatConversation.create({
-            data: { shop: session.shop, expiresAt },
+            data: { shop, expiresAt },
             select: { id: true },
           });
           savedConversationId = conversation.id;
@@ -1032,7 +1241,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
               mode: "AI",
               content: answer,
               handoff,
-              suggestedPage: actionKey,
+              suggestedPage: guideKey ? `${GUIDE_PREFIX}${guideKey}` : actionKey,
               createdAt: new Date(userMessageTime.getTime() + 1),
             },
           ],
@@ -1043,7 +1252,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     );
 
     await releaseModelRequest(
-      session.shop,
+      shop,
       conversationId,
       aiRequestToken,
       aiController,
@@ -1053,17 +1262,19 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       answer,
       handoff,
       actionKey,
+      guideKey,
+      suggestions,
       conversationId: savedConversationId,
     });
   } catch (error) {
     console.error("[api.chatbot] Could not save chat exchange:", error);
     const handoffResponse = await responseAfterHumanHandoff(
-      session.shop,
+      shop,
       conversationId,
       message.trim(),
     );
     await releaseModelRequest(
-      session.shop,
+      shop,
       conversationId,
       aiRequestToken,
       aiController,
@@ -1077,4 +1288,4 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       500,
     );
   }
-};
+}

@@ -1,9 +1,19 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
+import { useLocation, useNavigate } from "react-router";
+import { ChatbotGuideTour } from "./ChatbotGuideTour";
+import { PrivacyPolicyContent } from "./PrivacyPolicyContent";
 import {
   CHATBOT_ACTIONS,
   type ChatbotActionKey,
 } from "../utils/chatbot-actions";
+import { isChatbotGuideKey, type ChatbotGuideKey } from "../utils/chatbot-guides";
 
 interface ChatMessage {
   id?: string;
@@ -13,6 +23,7 @@ interface ChatMessage {
   createdAt?: string;
   handoff?: boolean;
   actionKey?: ChatbotActionKey | null;
+  guideKey?: ChatbotGuideKey | null;
 }
 
 interface ApiMessage {
@@ -22,6 +33,7 @@ interface ApiMessage {
   senderName?: string | null;
   handoff?: boolean;
   actionKey?: string | null;
+  guideKey?: string | null;
   createdAt?: string;
 }
 
@@ -29,6 +41,8 @@ interface ChatbotResponse {
   answer?: string;
   handoff?: boolean;
   actionKey?: string | null;
+  guideKey?: string | null;
+  suggestions?: unknown;
   conversationId?: string;
   status?: string;
   delivered?: boolean;
@@ -47,8 +61,11 @@ type ChatSupportStatus =
 
 interface ChatbotSupportProps {
   shop: string;
+  starterQuestions: string[];
 }
 
+/** The API accepts 1,000 characters. This leaves room for the page name. */
+const MAX_REPORT_LENGTH = 800;
 const STORAGE_PREFIX = "smart-donate-chat-conversation";
 
 function isChatbotActionKey(value: string): value is ChatbotActionKey {
@@ -98,6 +115,7 @@ function toChatMessage(message: ApiMessage): ChatMessage | null {
       isChatbotActionKey(message.actionKey)
         ? message.actionKey
         : null,
+    guideKey: isChatbotGuideKey(message.guideKey) ? message.guideKey : null,
   };
 }
 
@@ -141,12 +159,20 @@ async function readChatbotResponse(response: Response): Promise<ChatbotResponse>
   return result as ChatbotResponse;
 }
 
-export function ChatbotSupport({ shop }: ChatbotSupportProps) {
+export function ChatbotSupport({
+  shop,
+  starterQuestions,
+}: ChatbotSupportProps) {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const [activeGuide, setActiveGuide] = useState<ChatbotGuideKey | null>(null);
+  const widgetRef = useRef<HTMLDivElement>(null);
+  const pageEdited = useRef(false);
   const storageKey = `${STORAGE_PREFIX}:${shop}`;
   const [isOpen, setIsOpen] = useState(false);
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [suggestions, setSuggestions] = useState(starterQuestions);
   const olderMessagesRef = useRef<ChatMessage[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [hasOlderMessages, setHasOlderMessages] = useState(false);
@@ -156,13 +182,20 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
   const [isSending, setIsSending] = useState(false);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [error, setError] = useState("");
+  const [isReporting, setIsReporting] = useState(false);
+  const privacyRef = useRef<HTMLDialogElement>(null);
   const handoffInFlight = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const historyRef = useRef<HTMLDivElement>(null);
   const olderScrollPosition = useRef<{ height: number; top: number } | null>(null);
 
   useEffect(() => {
-    const openChat = () => setIsOpen(true);
+    const openChat = (event: Event) => {
+      setIsOpen(true);
+      if (event instanceof CustomEvent && event.detail === "report") {
+        setIsReporting(true);
+      }
+    };
     window.addEventListener("smart-donate:open-chat", openChat);
     const savedConversationId = window.sessionStorage.getItem(storageKey);
     if (!savedConversationId) {
@@ -256,9 +289,33 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
     };
   }, [conversationId, supportStatus]);
 
+  // Forms keep their own state, so treat any typing outside the chat as a
+  // possible unsaved change and ask before a guide leaves the page.
   useEffect(() => {
-    if (isOpen) inputRef.current?.focus();
-  }, [isOpen]);
+    pageEdited.current = false;
+    const markEdited = (event: Event) => {
+      if (!event.composedPath().includes(widgetRef.current as EventTarget)) {
+        pageEdited.current = true;
+      }
+    };
+    document.addEventListener("input", markEdited, true);
+    document.addEventListener("change", markEdited, true);
+    return () => {
+      document.removeEventListener("input", markEdited, true);
+      document.removeEventListener("change", markEdited, true);
+    };
+  }, [pathname]);
+
+  const startGuide = (guideKey: ChatbotGuideKey) => {
+    setIsOpen(false);
+    setActiveGuide(guideKey);
+  };
+  const closeGuide = useCallback(() => setActiveGuide(null), []);
+
+  useEffect(() => {
+    // The box is disabled while sending, which drops focus, so restore it.
+    if (isOpen && !isSending) inputRef.current?.focus();
+  }, [isOpen, isReporting, isSending]);
 
   useEffect(() => {
     if (historyRef.current) {
@@ -273,7 +330,7 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
     }
   }, [isOpen, messages, isSending]);
 
-  const talkToHuman = async () => {
+  const talkToHuman = async (report?: string) => {
     if (handoffInFlight.current || isSending || supportStatus !== "AI") return;
     handoffInFlight.current = true;
     setError("");
@@ -301,6 +358,25 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
       if (result.conversationId) {
         window.sessionStorage.setItem(storageKey, result.conversationId);
         setConversationId(result.conversationId);
+        if (report) {
+          const reportResponse = await fetch("/api/chatbot", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              message: report,
+              conversationId: result.conversationId,
+            }),
+          });
+          const sent = await readChatbotResponse(reportResponse);
+          if (!reportResponse.ok || !sent.delivered) {
+            throw new Error(
+              sent.error ||
+                "You're connected to support, but your report wasn't sent. Choose Send to try again.",
+            );
+          }
+          setMessage("");
+          setIsReporting(false);
+        }
         // The API stores the confirmation in history. Reload it immediately so
         // the customer sees feedback without waiting for SSE reconciliation.
         const historyResponse = await fetch(
@@ -332,6 +408,10 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
       setIsSending(false);
     }
   };
+
+  // A report can only start a support chat. Once one is open, messages
+  // already go to the support team.
+  const showReport = isReporting && supportStatus === "AI";
 
   const returnToAI = async () => {
     if (
@@ -446,19 +526,46 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
     setHistoryCursor(null);
     setSupportStatus("AI");
     setMessages([]);
+    setSuggestions(starterQuestions);
+    setIsReporting(false);
     setMessage("");
     setError("");
   };
 
-  const sendMessage = async (event: FormEvent<HTMLFormElement>) => {
+  const submitMessage = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const question = message.trim();
+    if (showReport) {
+      const details = message.trim();
+      if (details) {
+        void talkToHuman(`Problem report (page: ${pathname})\n\n${details}`);
+      }
+      return;
+    }
+    void sendMessage(message);
+  };
+
+  const sendOnEnter = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Shift+Enter adds a line. Enter also confirms text in some keyboards.
+    if (
+      event.key !== "Enter" ||
+      event.shiftKey ||
+      event.nativeEvent.isComposing
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.currentTarget.form?.requestSubmit();
+  };
+
+  const sendMessage = async (text: string) => {
+    const question = text.trim();
     if (
       !question ||
       isSending
     ) return;
 
     setError("");
+    setSuggestions([]);
     setMessages((current) => [
       ...current,
       { role: "merchant", text: question },
@@ -516,8 +623,15 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
             isChatbotActionKey(result.actionKey)
               ? result.actionKey
               : null,
+          guideKey: isChatbotGuideKey(result.guideKey) ? result.guideKey : null,
         },
       ]);
+      setSuggestions(
+        Array.isArray(result.suggestions)
+          ? result.suggestions.filter((item) => typeof item === "string")
+          : [],
+      );
+      if (isChatbotGuideKey(result.guideKey)) startGuide(result.guideKey);
     } catch (requestError) {
       setError(
         requestError instanceof Error
@@ -530,7 +644,16 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
   };
 
   return (
-    <div className="smart-donate-chatbot">
+    <>
+    {activeGuide && (
+      <ChatbotGuideTour
+        key={activeGuide}
+        guideKey={activeGuide}
+        mayHaveUnsavedChanges={pageEdited.current}
+        onClose={closeGuide}
+      />
+    )}
+    <div className="smart-donate-chatbot" ref={widgetRef}>
       {isOpen && (
         <section
           className="smart-donate-chatbot__panel"
@@ -618,6 +741,15 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
                       Open {action.label} →
                     </button>
                   )}
+                  {item.guideKey && (
+                    <button
+                      type="button"
+                      className="smart-donate-chatbot__page-action"
+                      onClick={() => startGuide(item.guideKey!)}
+                    >
+                      Show me the steps →
+                    </button>
+                  )}
                 </article>
               );
               })}
@@ -626,6 +758,26 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
                 Thinking…
               </p>
             )}
+            {supportStatus === "AI" &&
+              !isSending &&
+              !isLoadingHistory &&
+              suggestions.length > 0 && (
+                <div
+                  className="smart-donate-chatbot__suggestions"
+                  role="group"
+                  aria-label="Suggested questions"
+                >
+                  {suggestions.map((suggestion) => (
+                    <button
+                      type="button"
+                      key={suggestion}
+                      onClick={() => void sendMessage(suggestion)}
+                    >
+                      {suggestion}
+                    </button>
+                  ))}
+                </div>
+              )}
           </div>
 
           {error && (
@@ -634,34 +786,45 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
             </p>
           )}
 
-          <form className="smart-donate-chatbot__form" onSubmit={sendMessage}>
+          <form className="smart-donate-chatbot__form" onSubmit={submitMessage}>
             <label
               className="smart-donate-chatbot__visually-hidden"
               htmlFor="smart-donate-chat-question"
             >
-              Message
+              {showReport ? "Describe the problem" : "Message"}
             </label>
+            {showReport && (
+              <p className="smart-donate-chatbot__report-note">
+                <strong>Report a problem</strong>
+                Tell us what you did and what went wrong. Our support team
+                replies in this chat, and we include the page you&apos;re on.
+              </p>
+            )}
             <textarea
               ref={inputRef}
               id="smart-donate-chat-question"
               value={message}
               onChange={(event) => setMessage(event.target.value)}
-              maxLength={1000}
+              onKeyDown={sendOnEnter}
+              maxLength={showReport ? MAX_REPORT_LENGTH : 1000}
               rows={2}
-              placeholder="Type your message…"
+              placeholder={
+                showReport ? "What went wrong?" : "Type your message…"
+              }
               disabled={
                 isSending ||
                 isLoadingHistory ||
                 supportStatus === "CLOSED"
               }
             />
-            {supportStatus === "AI" && (
-              <p className="smart-donate-chatbot__privacy-note">
-              Chat history is kept for up to 30 days. Avoid sharing
-                private store, order, customer, or donor details.
-              </p>
-            )}
             <div className="smart-donate-chatbot__form-controls">
+              <button
+                type="button"
+                className="smart-donate-chatbot__privacy-link"
+                onClick={() => privacyRef.current?.showModal()}
+              >
+                Privacy policy
+              </button>
               <button
                 type="submit"
                 className="smart-donate-chatbot__send"
@@ -672,7 +835,7 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
                   supportStatus === "CLOSED"
                 }
               >
-                {isSending ? "Sending…" : "Send"}
+                {isSending ? "Sending…" : showReport ? "Send report" : "Send"}
               </button>
             </div>
           </form>
@@ -682,7 +845,9 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
               <button
                 type="button"
                 className="smart-donate-chatbot__human-button"
-                onClick={supportStatus === "AI" ? talkToHuman : returnToAI}
+                onClick={() =>
+                  void (supportStatus === "AI" ? talkToHuman() : returnToAI())
+                }
                 disabled={isSending}
               >
                 {supportStatus === "AI"
@@ -690,6 +855,16 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
                     ? "Connecting…"
                     : "Talk to a Human"
                   : "Back to AI assistant"}
+              </button>
+            )}
+            {supportStatus === "AI" && (
+              <button
+                type="button"
+                className="smart-donate-chatbot__text-button"
+                onClick={() => setIsReporting((current) => !current)}
+                disabled={isSending}
+              >
+                {showReport ? "Cancel report" : "Report a problem"}
               </button>
             )}
             {messages.length > 0 &&
@@ -704,6 +879,37 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
                 </button>
               )}
           </footer>
+          <dialog
+            ref={privacyRef}
+            className="smart-donate-chatbot__privacy"
+            aria-labelledby="smart-donate-privacy-title"
+          >
+            <header>
+              <h2 id="smart-donate-privacy-title">Privacy policy</h2>
+              <button
+                type="button"
+                className="smart-donate-chatbot__icon-button"
+                aria-label="Close privacy policy"
+                onClick={() => privacyRef.current?.close()}
+              >
+                ×
+              </button>
+            </header>
+            {/* Focusable so the text can be scrolled with the keyboard. */}
+            {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
+            <div className="smart-donate-chatbot__privacy-body" tabIndex={0}>
+              <section>
+                <h2>About this chat</h2>
+                <p>
+                  We keep chat history for up to 30 days after the last
+                  message. Some questions are answered by an outside AI
+                  service, so avoid sharing private store, order, customer or
+                  donor details.
+                </p>
+              </section>
+              <PrivacyPolicyContent />
+            </div>
+          </dialog>
         </section>
       )}
 
@@ -735,5 +941,6 @@ export function ChatbotSupport({ shop }: ChatbotSupportProps) {
         )}
       </button>
     </div>
+    </>
   );
 }

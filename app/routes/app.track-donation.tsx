@@ -275,7 +275,7 @@ export default function TrackDonationPage() {
         <s-page heading="Track Donation">
             <s-block-stack gap="base">
                 <div style={{ background: "white", padding: "20px", borderRadius: "12px", border: "1px solid #e1e3e5", marginBottom: "20px" }}>
-                    <div style={{ display: "flex", gap: "16px", alignItems: "flex-end", flexWrap: "wrap" }}>
+                    <div data-guide="track-filters" style={{ display: "flex", gap: "16px", alignItems: "flex-end", flexWrap: "wrap" }}>
                         <div style={{ flex: 1, minWidth: "200px" }}>
                             <label htmlFor="donation-type-filter" style={{ display: "block", fontSize: "14px", fontWeight: "600", marginBottom: "8px" }}>Donation Type</label>
                             <select
@@ -337,7 +337,7 @@ export default function TrackDonationPage() {
                             {isLoading ? "Loading..." : "Track"}
                         </button>
                     </div>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, marginTop: 18, paddingTop: 16, borderTop: "1px solid #eee" }}>
+                    <div data-guide="track-export" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, marginTop: 18, paddingTop: 16, borderTop: "1px solid #eee" }}>
                         <div>
                             <strong style={{ display: "block", fontSize: 14 }}>Export this report</strong>
                             <span style={{ color: "#6d7175", fontSize: 12 }}>Includes the selected year and donation filters.</span>

@@ -58,5 +58,7 @@ export default defineConfig({
   },
   optimizeDeps: {
     include: ["@shopify/app-bridge-react"],
+    // Harper finds its WebAssembly file by its own path, which bundling breaks.
+    exclude: ["harper.js"],
   },
 }) satisfies UserConfig;

@@ -27,6 +27,8 @@ type CampaignListProps = {
   locale: string;
   shop: string;
   canUsePublicCampaignPages: boolean;
+  /** Omit when the store has reached its campaign limit. */
+  onAddCampaign?: () => void;
 };
 
 const progressFillWidth = (value: number) => (value > 0 ? Math.max(1, Math.min(100, value)) : 0);
@@ -40,6 +42,7 @@ export default function CampaignList({
   locale,
   shop,
   canUsePublicCampaignPages,
+  onAddCampaign,
 }: CampaignListProps) {
   const navigate = useNavigate();
   const fetcher = useFetcher();
@@ -70,14 +73,25 @@ export default function CampaignList({
     }
   };
 
+  // Shopify shows the page's own button outside the app, where the chat guide
+  // can't point at it, so there is also one here.
+  const addCampaignButton = onAddCampaign && (
+    <div data-guide="add-campaign" style={{ width: "fit-content" }}>
+      <s-button variant="primary" onClick={onAddCampaign}>
+        Add Campaign
+      </s-button>
+    </div>
+  );
+
   if (!campaigns || campaigns.length === 0) {
     return (
       <s-stack gap="base">
 
         <s-heading>No Campaigns Added Yet</s-heading>
         <s-paragraph>
-          Add a campaign from the &apos;Add Campaign&apos; button above.
+          Create a campaign to start collecting donations.
         </s-paragraph>
+        {addCampaignButton}
       </s-stack>
     );
   }
@@ -102,7 +116,10 @@ export default function CampaignList({
           <h2>Donation campaigns</h2>
           <p>Manage your causes and follow their fundraising progress.</p>
         </div>
-        <span>{totalCount} {totalCount === 1 ? "campaign" : "campaigns"}</span>
+        <div className="campaign-list-actions">
+          <span>{totalCount} {totalCount === 1 ? "campaign" : "campaigns"}</span>
+          {addCampaignButton}
+        </div>
       </div>
 
       <div className="campaign-card-list">
@@ -203,7 +220,7 @@ export default function CampaignList({
                 </div>
               </div>
 
-              <div className="campaign-card-actions">
+              <div className="campaign-card-actions" data-guide="campaign-actions">
                 <s-button
                   onClick={() =>
                     navigate(`/app/preset-donation/edit/${campaign.id}`)
@@ -356,8 +373,13 @@ export default function CampaignList({
           color: #6d7175;
           font-size: 13px;
         }
-        .campaign-list-heading > span {
+        .campaign-list-actions {
+          display: flex;
           flex: 0 0 auto;
+          align-items: center;
+          gap: 12px;
+        }
+        .campaign-list-actions > span {
           padding: 6px 11px;
           border-radius: 999px;
           background: #f1f2f3;

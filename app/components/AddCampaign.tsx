@@ -25,6 +25,10 @@ type AddCampaignProps = {
   currency: string;
   locale: string;
   canUseRecurringDonations?: boolean;
+  onSave: () => void;
+  isSaving: boolean;
+  hasChanges: boolean;
+  saveError: string | null;
 };
 
 export default function AddCampaign({
@@ -33,6 +37,10 @@ export default function AddCampaign({
   currency,
   locale,
   canUseRecurringDonations = true,
+  onSave,
+  isSaving,
+  hasChanges,
+  saveError,
 }: AddCampaignProps) {
   const moneyFormatter = new Intl.NumberFormat(locale, {
       style: 'currency',
@@ -161,7 +169,7 @@ export default function AddCampaign({
   return (
     <div className="campaign-editor-layout">
       <div className="campaign-editor-main">
-          <section className="campaign-editor-card campaign-status-card">
+          <section className="campaign-editor-card campaign-status-card" data-guide="campaign-status">
             <div>
               <h2 className="campaign-editor-title">Campaign status</h2>
               <p className="campaign-editor-help">Control whether customers can donate to this campaign.</p>
@@ -182,24 +190,28 @@ export default function AddCampaign({
               <h2 className="campaign-editor-title">Campaign details</h2>
               <p className="campaign-editor-help">Add the information customers will see when choosing a cause.</p>
             </div>
-            <s-text-field
-              label="Donation campaign title"
-              value={formData.name}
-              onChange={(e) => onFormChange({ name: e.currentTarget.value })}
-              autocomplete="off"
-              placeholder="Donation for better society"
-            />
+            <div data-guide="campaign-title">
+              <s-text-field
+                label="Donation campaign title"
+                value={formData.name}
+                onChange={(e) => onFormChange({ name: e.currentTarget.value })}
+                autocomplete="off"
+                placeholder="Donation for better society"
+              />
+            </div>
 
-            <s-text-area
-              label="Campaign description"
-              value={formData.description}
-              onChange={(e) =>
-                onFormChange({ description: e.currentTarget.value })
-              }
-              autocomplete="off"
-              placeholder="Explain how donations will make a difference."
-              rows={4}
-            />
+            <div data-guide="campaign-description">
+              <s-text-area
+                label="Campaign description"
+                value={formData.description}
+                onChange={(e) =>
+                  onFormChange({ description: e.currentTarget.value })
+                }
+                autocomplete="off"
+                placeholder="Explain how donations will make a difference."
+                rows={4}
+              />
+            </div>
 
             <label className="campaign-editor-field">
               <span>Cause</span>
@@ -304,7 +316,7 @@ export default function AddCampaign({
               <s-choice value="text_box" selected={formData.displayStyle === "text_box"}>Text Box</s-choice>
             </s-choice-list>
 
-            <div className="campaign-amounts-section">
+            <div className="campaign-amounts-section" data-guide="campaign-amounts">
               <div>
                 <h3 className="campaign-editor-subtitle">Suggested amounts</h3>
                 <p className="campaign-editor-help">Add the amounts customers can select.</p>
@@ -420,6 +432,21 @@ export default function AddCampaign({
               </div>
             )}
           </section>
+
+          {/* Shopify shows the page's own Save button outside the app, where the
+              chat guide can't point at it, so there is also one here. */}
+          <div className="campaign-save-row">
+            {saveError && <p role="alert">{saveError}</p>}
+            <div data-guide="campaign-save">
+              <s-button
+                variant="primary"
+                onClick={onSave}
+                disabled={isSaving || !hasChanges}
+              >
+                {isSaving ? "Saving..." : hasChanges ? "Save Changes" : "No Changes"}
+              </s-button>
+            </div>
+          </div>
       </div>
 
       <aside className="campaign-editor-preview">
@@ -427,6 +454,18 @@ export default function AddCampaign({
       </aside>
 
       <style>{`
+        .campaign-save-row {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: flex-end;
+          gap: 12px;
+        }
+        .campaign-save-row p {
+          margin: 0;
+          color: #a61b1b;
+          font-size: 13px;
+        }
         .campaign-editor-layout {
           display: grid;
           grid-template-columns: minmax(0, 1.65fr) minmax(300px, 0.85fr);

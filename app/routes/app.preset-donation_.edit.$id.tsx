@@ -894,7 +894,7 @@ export default function EditCampaignPage() {
       )}
 
       <div style={{ marginTop: '16px' }}>
-        <AddCampaign formData={formData} onFormChange={handleFormChange} currency={currency} locale={locale} canUseRecurringDonations={canUseRecurringDonations} />
+        <AddCampaign formData={formData} onFormChange={handleFormChange} currency={currency} locale={locale} canUseRecurringDonations={canUseRecurringDonations} onSave={handleSave} isSaving={isSubmitting} hasChanges={isDirty} saveError={submitError} />
       </div>
     </s-page>
   );

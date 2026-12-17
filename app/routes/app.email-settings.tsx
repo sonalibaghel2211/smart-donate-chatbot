@@ -742,7 +742,7 @@ export default function EmailSettingsPage() {
                             {/* General Settings */}
                             {verticalSection === "emails" && (
                                 <s-box>
-                                    <div style={{ marginBottom: "16px" }}>
+                                    <div data-guide="email-contact" style={{ marginBottom: "16px" }}>
                                         <s-text-field
                                             label="Your Contact Email"
                                             value={settings.contactEmail}
@@ -778,7 +778,7 @@ export default function EmailSettingsPage() {
                                             <s-text color="subdued"><span style={{ fontSize: "12px" }}>Get an email whenever a customer pauses, resumes, or cancels their recurring donation.</span></s-text>
                                         </div>
                                     </div>
-                                    <div style={{ marginBottom: "16px" }}>
+                                    <div data-guide="email-logo" style={{ marginBottom: "16px" }}>
                                         <div style={{ marginBottom: "8px" }}>
                                             <strong>Email Logo (Optional)</strong>
                                         </div>
@@ -834,7 +834,7 @@ export default function EmailSettingsPage() {
                                 <s-box>
                                 {verticalSection === "emails" ? (
                                     <>
-                                        <div className="polaris-tabs">
+                                        <div className="polaris-tabs" data-guide="email-templates">
                                             <div className="polaris-tabs-list" role="tablist">
                                                 {[
                                                     { id: "receipt", label: "Receipt Template" },
@@ -1180,6 +1180,21 @@ export default function EmailSettingsPage() {
                                     </>
                                 )}
                             </s-box>
+
+                            {/* Shopify shows the page's own Save button outside the app, where
+                                the chat guide can't point at it, so there is also one here.
+                                It is on the left because the chat button covers the right. */}
+                            <div style={{ display: "flex" }}>
+                                <div data-guide="email-save">
+                                    <s-button
+                                        variant="primary"
+                                        onClick={handleSave}
+                                        disabled={isSaving || !hasChanges || isInvalid}
+                                    >
+                                        {isSaving ? "Saving..." : (hasChanges ? "Save" : "No Changes")}
+                                    </s-button>
+                                </div>
+                            </div>
 
                         </s-stack>
                     </s-box>

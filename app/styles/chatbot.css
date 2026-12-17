@@ -218,6 +218,31 @@
   text-decoration: underline;
 }
 
+.smart-donate-chatbot__suggestions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.smart-donate-chatbot__suggestions button {
+  max-width: 100%;
+  padding: 7px 12px;
+  border: 1px solid #c9b8d1;
+  border-radius: 16px;
+  background: var(--chatbot-surface);
+  color: #563b60;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.smart-donate-chatbot__suggestions button:hover {
+  background: #f6f1f8;
+}
+
 .smart-donate-chatbot__form {
   flex-shrink: 0;
   padding: 12px 14px;
@@ -253,7 +278,7 @@
 .smart-donate-chatbot__form-controls {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   margin-top: 7px;
   color: var(--chatbot-muted);
   font-size: 11px;
@@ -278,11 +303,94 @@
   opacity: 0.55;
 }
 
-.smart-donate-chatbot__privacy-note {
-  margin: 8px 0 0;
+.smart-donate-chatbot__privacy-link {
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
   color: var(--chatbot-muted);
-  font-size: 10px;
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+}
+
+.smart-donate-chatbot__report-note {
+  margin: 0 0 8px;
+  color: var(--chatbot-muted);
+  font-size: 12px;
   line-height: 1.4;
+}
+
+.smart-donate-chatbot__report-note strong {
+  display: block;
+  color: var(--chatbot-text);
+  font-size: 13px;
+}
+
+.smart-donate-chatbot__privacy {
+  width: min(680px, calc(100vw - 32px));
+  max-width: none;
+  max-height: min(720px, calc(100dvh - 48px));
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 14px;
+  background: var(--chatbot-surface);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 28%);
+  color: var(--chatbot-text);
+}
+
+.smart-donate-chatbot__privacy[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.smart-donate-chatbot__privacy::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+.smart-donate-chatbot__privacy header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--chatbot-border);
+}
+
+.smart-donate-chatbot__privacy header h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.smart-donate-chatbot__privacy-body {
+  padding: 4px 20px 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.smart-donate-chatbot__privacy-body h2 {
+  margin: 20px 0 6px;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.smart-donate-chatbot__privacy-body h3 {
+  margin: 14px 0 4px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.smart-donate-chatbot__privacy-body p {
+  margin: 0 0 10px;
+}
+
+.smart-donate-chatbot__privacy-body ul {
+  margin: 0 0 10px;
+  padding-left: 20px;
+  list-style: disc;
 }
 
 .smart-donate-chatbot__footer {
@@ -333,4 +441,102 @@
   .smart-donate-chatbot__launcher:hover {
     transform: translateY(-1px);
   }
+}
+
+.smart-donate-guide__highlight {
+  position: fixed;
+  z-index: 9998;
+  border: 2px solid #6c4a79;
+  border-radius: 12px;
+  /* Dims the rest of the page while leaving the form usable. */
+  box-shadow:
+    0 0 0 4px rgb(108 74 121 / 30%),
+    0 0 0 9999px rgb(0 0 0 / 35%);
+  pointer-events: none;
+}
+
+.smart-donate-guide__dialog {
+  position: fixed;
+  z-index: 10000;
+  box-sizing: border-box;
+  max-width: calc(100vw - 24px);
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--p-color-bg-surface, #fff);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 28%);
+  color: var(--p-color-text, #202223);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.smart-donate-guide__dialog--centered {
+  top: 50%;
+  left: 50%;
+  width: 340px;
+  transform: translate(-50%, -50%);
+}
+
+.smart-donate-guide__dialog h2 {
+  margin: 0 28px 4px 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.smart-donate-guide__dialog p {
+  margin: 0;
+}
+
+.smart-donate-guide__dialog .smart-donate-guide__progress {
+  margin-bottom: 4px;
+  color: var(--p-color-text-secondary, #616a75);
+  font-size: 12px;
+}
+
+.smart-donate-guide__controls {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.smart-donate-guide__controls:empty {
+  display: none;
+}
+
+.smart-donate-guide__controls button {
+  padding: 7px 14px;
+  border: 1px solid var(--p-color-border, #d2d5d8);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+
+.smart-donate-guide__controls .smart-donate-guide__primary {
+  border-color: #6c4a79;
+  background: #6c4a79;
+  color: #fff;
+}
+
+.smart-donate-guide__close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.smart-donate-guide button:focus-visible {
+  outline: 3px solid #458fff;
+  outline-offset: 2px;
 }

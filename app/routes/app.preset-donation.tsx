@@ -332,6 +332,11 @@ export default function PresetDonation() {
                   locale={locale}
                   shop={shop}
                   canUsePublicCampaignPages={canUsePublicCampaignPages ?? false}
+                  onAddCampaign={
+                    canCreateCampaign
+                      ? () => navigate("/app/preset-donation/add")
+                      : undefined
+                  }
                 />
               )}
             </s-section>

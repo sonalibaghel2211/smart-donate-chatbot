@@ -836,6 +836,7 @@ export default function RoundUpDonationPage() {
             {/* Explicit Save Header */}
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '16px' }}>
                 {selectedTabIndex === 0 && (
+                    <div data-guide="roundup-save">
                     <s-button
                         slot="primary-action"
                         variant="primary"
@@ -861,6 +862,7 @@ export default function RoundUpDonationPage() {
                     >
                         {fetcher.state !== "idle" ? "Saving..." : (hasChanges ? "Save Settings" : "No Changes")}
                     </s-button>
+                    </div>
                 )}
             </div>
 
@@ -921,6 +923,7 @@ export default function RoundUpDonationPage() {
                             <s-stack gap="large">
 
                                 {/* Widget Status Card */}
+                                <div data-guide="roundup-status">
                                 <s-box padding="large" background="base" borderWidth="base" borderRadius="large" borderColor="base">
                                     <s-stack direction="inline" justifyContent="space-between" alignItems="center">
                                         <s-stack gap="small">
@@ -941,6 +944,7 @@ export default function RoundUpDonationPage() {
                                         </s-button>
                                     </s-stack>
                                 </s-box>
+                                </div>
 
                                 {/* Contribution Content Settings Card */}
                                 <s-box padding="large" background="base" borderWidth="base" borderRadius="large" borderColor="base">
@@ -953,6 +957,7 @@ export default function RoundUpDonationPage() {
                                         <div style={{ height: "1px", background: "#f1f2f3", width: "100%" }} />
 
                                         <s-stack gap="base">
+                                            <div data-guide="roundup-title">
                                             <s-text-field
                                                 name="campaignTitle"
                                                 label="Contribution Title"
@@ -960,6 +965,7 @@ export default function RoundUpDonationPage() {
                                                 onInput={(e: CallbackEvent<"s-text-field">) => setCampaignTitlePreview(e.currentTarget.value || "")}
                                                 labelAccessibilityVisibility="visible"
                                             />
+                                            </div>
 
                                             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                                                 <div style={{ fontSize: '13px', fontWeight: 600, color: '#202223', marginBottom: '2px' }}>Contribution Description</div>
@@ -1075,6 +1081,7 @@ export default function RoundUpDonationPage() {
                                 </s-box>
 
                                 {/* Round-Up Preferences Card */}
+                                <div data-guide="roundup-rules">
                                 <s-box padding="large" background="base" borderWidth="base" borderRadius="large" borderColor="base">
                                     <s-stack gap="large">
                                         <s-stack gap="small">
@@ -1128,6 +1135,7 @@ export default function RoundUpDonationPage() {
                                         />
                                     </s-stack>
                                 </s-box>
+                                </div>
 
                                 {/* Manual Contribution Card */}
                                 <s-box padding="large" background="base" borderWidth="base" borderRadius="large" borderColor="base">

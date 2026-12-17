@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
+import { SupportReplyAssist } from "../components/SupportReplyAssist";
 import { getSupportAgent } from "../utils/support-auth.server";
 import styles from "../styles/support.css?url";
 
@@ -459,6 +460,15 @@ export default function SupportDashboard() {
                     rows={3}
                     placeholder="Write a reply…"
                     aria-label="Reply to customer"
+                  />
+                  <SupportReplyAssist
+                    conversationId={selected.id}
+                    lastCustomerMessageId={
+                      messages.filter((item) => item.role === "user").at(-1)?.id ??
+                      null
+                    }
+                    reply={reply}
+                    onReplyChange={(next) => setReply(next.slice(0, 1000))}
                   />
                   <div>
                     <button type="submit" disabled={!reply.trim() || busy}>

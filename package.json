@@ -14,6 +14,7 @@
     "setup": "DATABASE_URL=\"${DATABASE_URL:-${MYSQL_URL:-$MYSQLURL}}\" prisma generate",
     "lint": "eslint --ignore-path .gitignore --cache --cache-location ./node_modules/.cache/eslint .",
     "test:chatbot": "node --test tests/chatbot.test.mjs",
+    "eval:chatbot": "node tests/chatbot-matching.eval.mjs",
     "shopify": "shopify",
     "prisma": "prisma",
     "graphql-codegen": "graphql-codegen",
@@ -25,6 +26,7 @@
     "node": ">=20.19 <22 || >=22.12"
   },
   "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
     "@prisma/client": "^6.19.2",
     "@react-router/dev": "^7.18.7",
     "@react-router/fs-routes": "^7.18.7",
@@ -40,6 +42,7 @@
     "@types/pdfkit": "^0.17.6",
     "chart.js": "^4.5.1",
     "dotenv": "^17.4.0",
+    "harper.js": "^3.2.0",
     "isbot": "^5.1.31",
     "nodemailer": "^8.0.5",
     "openid-client": "^6.9.1",

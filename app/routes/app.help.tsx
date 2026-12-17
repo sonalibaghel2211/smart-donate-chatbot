@@ -114,6 +114,17 @@ export default function HelpPage() {
                                     </a></li>
                                     <li><strong>Website:</strong> <a href="https://www.galaxyweblinks.com" target="_blank" rel="noopener noreferrer" style={{ color: "#005bd3", textDecoration: "none" }}>https://www.galaxyweblinks.com</a></li>
                                 </ul>
+                                <div style={{ marginTop: "16px" }}>
+                                    <s-button
+                                        onClick={() =>
+                                            window.dispatchEvent(
+                                                new CustomEvent("smart-donate:open-chat", { detail: "report" }),
+                                            )
+                                        }
+                                    >
+                                        Report a problem
+                                    </s-button>
+                                </div>
                             </s-box>
 
                             <div style={{ marginTop: "50px", marginBottom: "30px" }}>

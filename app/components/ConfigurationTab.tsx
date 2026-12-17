@@ -29,6 +29,7 @@ type ConfigurationTabProps = {
 type BlockCardProps = BlockItem;
 
 function BlockCard({
+  id,
   title,
   description,
   themeEditorUrl,
@@ -46,7 +47,7 @@ function BlockCard({
       </div>
 
       <div className="config-card__body">
-        <div className="config-card__action-col">
+        <div className="config-card__action-col" data-guide={`config-${id}`}>
           <a
             href={themeEditorUrl}
             target="_blank"

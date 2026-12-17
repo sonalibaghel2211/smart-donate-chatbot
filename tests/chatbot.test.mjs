@@ -115,7 +115,7 @@ test("rate limit uses a rolling hour and returns the oldest request expiry", () 
 
 test("chatbot navigation actions are restricted to internal app routes", () => {
   for (const action of Object.values(actions.CHATBOT_ACTIONS)) {
-    assert.match(action.href, /^\/app\/[a-z0-9/-]+$/);
+    assert.match(action.href, /^\/app(\/[a-z0-9/-]+)?$/);
   }
 });
 
@@ -141,6 +141,7 @@ test("Groq structured responses are parsed and actions remain allowlisted", () =
     answer: "Open the help page for setup instructions.",
     handoff: false,
     actionKey: "help",
+    helpTopic: null,
   });
 
   const unknownAction = groqResponse.parseGroqChatResponse(

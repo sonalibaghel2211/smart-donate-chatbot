@@ -568,6 +568,10 @@ export default function PricingPage() {
         if (isLegacy) return false; // Legacy merchants are not on standard Free/Pro cards
         return status === "active" && activePlan === planKey;
     };
+    // The chat guide highlights this card. Pro has nothing above it.
+    const nextPlan = isCurrentPlanCard("pro")
+        ? null
+        : isCurrentPlanCard("advanced") ? "pro" : "advanced";
 
     const getButtonText = (planKey: string, planName: string) => {
         if (isCurrentPlanCard(planKey)) return "✓ Current Plan";
@@ -640,7 +644,7 @@ export default function PricingPage() {
                     </div>
                 )}
 
-                <div style={gridStyle}>
+                <div data-guide="pricing-plans" style={gridStyle}>
                     {/* FREE PLAN */}
                     <div style={isCurrentPlanCard("basic") ? featuredCard : cardBase}>
                         {isCurrentPlanCard("basic") && <div style={popularBadge}>✓ Active</div>}
@@ -674,7 +678,7 @@ export default function PricingPage() {
                     </div>
 
                     {/* ADVANCED PLAN */}
-                    <div style={isCurrentPlanCard("advanced") ? featuredCard : cardBase}>
+                    <div data-guide={nextPlan === "advanced" ? "next-plan" : undefined} style={isCurrentPlanCard("advanced") ? featuredCard : cardBase}>
                         {isCurrentPlanCard("advanced") ? (
                             <div style={popularBadge}>✓ Active</div>
                         ) : (
@@ -711,7 +715,7 @@ export default function PricingPage() {
                     </div>
 
                     {/* PRO PLAN */}
-                    <div style={isCurrentPlanCard("pro") ? featuredCard : cardBase}>
+                    <div data-guide={nextPlan === "pro" ? "next-plan" : undefined} style={isCurrentPlanCard("pro") ? featuredCard : cardBase}>
                         {isCurrentPlanCard("pro") && <div style={popularBadge}>✓ Active</div>}
                         <div>
                             <div style={{ fontSize: "18px", fontWeight: "700", marginBottom: "6px" }}>Pro</div>

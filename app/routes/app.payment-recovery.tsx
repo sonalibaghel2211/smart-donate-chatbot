@@ -208,7 +208,7 @@ export default function PaymentRecoveryPage() {
                     </div>
                     <div className="settings-card">
                         <div className="card-content">
-                            <div className="toggle-box">
+                            <div className="toggle-box" data-guide={isProPlan ? "recovery-enable" : undefined}>
                                 <div className="toggle-text">
                                     <strong id="smart-recovery-label">Smart Recovery System</strong>
                                     <span>Automate the retry flow for failed billing attempts.</span>
@@ -242,7 +242,7 @@ export default function PaymentRecoveryPage() {
                             </p>
                         </div>
                         <div className="settings-card">
-                            <div className="card-content">
+                            <div className="card-content" data-guide="recovery-retries">
                                 <div className="input-group">
                                     <Select
                                         label="Number of Recovery Attempts"
@@ -274,7 +274,7 @@ export default function PaymentRecoveryPage() {
                             </p>
                         </div>
                         <div className="settings-card">
-                            <div className="card-content">
+                            <div className="card-content" data-guide="recovery-fallback">
                                 <Select
                                     label="Final Resolution Action"
                                     options={fallbackActionOptions}
@@ -325,6 +325,18 @@ export default function PaymentRecoveryPage() {
                         </div>
                     </div>
                 </div>
+
+                {/* Shopify shows the page's own Save button outside the app, where
+                    the chat guide can't point at it, so there is also one here. */}
+                {isProPlan && (
+                    <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                        <div data-guide="recovery-save">
+                            <s-button variant="primary" onClick={handleSave} disabled={isSaving}>
+                                {isSaving ? "Saving..." : "Save Settings"}
+                            </s-button>
+                        </div>
+                    </div>
+                )}
 
                 <div className="footer-area">
                     <p>Feature part of your <strong>Pro Plan</strong> subscription. <Link to="/app/help">Learn more about payment recovery</Link></p>

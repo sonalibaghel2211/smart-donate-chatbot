@@ -1,15 +1,17 @@
 export const CHATBOT_ACTIONS = {
-  campaigns: { label: "Donation Campaigns", href: "/app/preset-donation" },
+  dashboard: { label: "Home", href: "/app" },
+  campaigns: { label: "Donation Preferences", href: "/app/preset-donation" },
   recurring: {
-    label: "Recurring Subscriptions",
+    label: "Subscription Management",
     href: "/app/recurring-subscriptions",
   },
   portionSale: { label: "Portion of Sale", href: "/app/portion-sale" },
-  roundUp: { label: "Round-Up Settings", href: "/app/roundup" },
+  roundUp: { label: "Round Up Donation", href: "/app/roundup" },
   activity: { label: "Donation Activity", href: "/app/donation-activity" },
-  analytics: { label: "Analytics", href: "/app/analytics" },
+  tributes: { label: "Tribute Donations", href: "/app/tribute-donations" },
+  analytics: { label: "Track Donation", href: "/app/track-donation" },
   emailSettings: {
-    label: "Email & Receipt Settings",
+    label: "Email/Receipt Settings",
     href: "/app/email-settings",
   },
   paymentRecovery: {
@@ -20,6 +22,7 @@ export const CHATBOT_ACTIONS = {
     label: "Billing Attempts",
     href: "/app/billing-attempts",
   },
+  pricing: { label: "Pricing Plans", href: "/app/pricing" },
   help: { label: "Help & Support", href: "/app/help" },
 } as const;
 

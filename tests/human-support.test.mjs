@@ -137,9 +137,14 @@ function makeChatbotPrisma(conversation, initialMessages = []) {
 
 async function loadChatbotRoute(
   prisma,
-  { containsSensitiveDetails = () => true, groqModule } = {},
+  {
+    containsSensitiveDetails = () => true,
+    groqModule,
+    findHelp = async () => ({ kind: "search", articleIds: [] }),
+  } = {},
 ) {
   const groq = groqModule ?? {
+    getAiProvider: () => null,
     parseGroqChatResponse: () => null,
     requestGroqWithRetry: async () => ({
       response: new Response(null),
@@ -154,12 +159,22 @@ async function loadChatbotRoute(
     "../db.server": { default: prisma },
     "../utils/chatbot-actions": { CHATBOT_ACTIONS: { help: { label: "Help", href: "/app/help" } } },
     "../utils/chatbot-knowledge.server": {
-      CHATBOT_KNOWLEDGE: "help",
       CHATBOT_SYSTEM_INSTRUCTION: "instructions",
       containsPromptInjection: () => false,
       containsSensitiveDetails,
     },
     "../utils/chatbot-groq.server": groq,
+    "../utils/chatbot-help.server": await loadEsmHelper(
+      "../app/utils/chatbot-help.server.ts",
+    ),
+    "../utils/chatbot-matcher.server": {
+      findHelp,
+      isFollowUp: () => false,
+      suggestedQuestions: (ids) => ids.map((id) => `Question for ${id}`),
+    },
+    "../utils/chatbot-guides": await loadEsmHelper(
+      "../app/utils/chatbot-guides.ts",
+    ),
     "../utils/chatbot-rate-limit": {
       CHATBOT_RATE_LIMIT_MAX: 20,
       CHATBOT_RATE_LIMIT_WINDOW_MS: 3_600_000,
@@ -249,6 +264,256 @@ test("AI chat sends OpenAI-compatible context to Groq and preserves actions", as
     if (previousModel === undefined) delete process.env.GROQ_MODEL;
     else process.env.GROQ_MODEL = previousModel;
   }
+});
+
+function guideRequest(message) {
+  return {
+    request: new Request("https://app.example/api/chatbot", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversationId: validConversationId, message }),
+    }),
+  };
+}
+
+function guideConversation(status = statuses.AI) {
+  return {
+    id: validConversationId,
+    shop: "alpha.myshopify.com",
+    status,
+    expiresAt: new Date(Date.now() + 60_000),
+    aiRequestToken: null,
+    aiRequestExpiresAt: null,
+  };
+}
+
+test("a matched guide answers without an API key, AI request or AI quota", async () => {
+  const previousApiKey = process.env.GROQ_API_KEY;
+  const previousFetch = globalThis.fetch;
+  delete process.env.GROQ_API_KEY;
+  globalThis.fetch = async () => assert.fail("No AI request should be made");
+  try {
+    const fake = makeChatbotPrisma(guideConversation());
+    const route = await loadChatbotRoute(fake.prisma, {
+      containsSensitiveDetails: () => false,
+      findHelp: async () => ({ kind: "answer", articleIds: ["createCampaign"] }),
+    });
+    const response = await route.action(guideRequest("How do I create a campaign?"));
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.guideKey, "createCampaign");
+    assert.equal(fake.rateEvents.length, 0);
+    assert.equal(fake.savedMessages.at(-1).suggestedPage, "guide:createCampaign");
+
+    const history = await route.loader({
+      request: new Request(
+        `https://app.example/api/chatbot?conversationId=${validConversationId}`,
+      ),
+    });
+    const { messages } = await history.json();
+    assert.ok(messages.some((entry) => entry.guideKey === "createCampaign"));
+    assert.ok(messages.every((entry) => entry.actionKey === null));
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousApiKey !== undefined) process.env.GROQ_API_KEY = previousApiKey;
+  }
+});
+
+test("a guide match during human handoff is delivered to support instead", async () => {
+  const conversation = guideConversation();
+  const fake = makeChatbotPrisma(conversation);
+  const route = await loadChatbotRoute(fake.prisma, {
+    containsSensitiveDetails: () => false,
+    findHelp: async () => {
+      conversation.status = statuses.WAITING_FOR_AGENT;
+      return { kind: "answer", articleIds: ["createCampaign"] };
+    },
+  });
+  const response = await route.action(guideRequest("How do I create a campaign?"));
+  const result = await response.json();
+  assert.equal(result.delivered, true);
+  assert.equal(result.guideKey, undefined);
+  assert.deepEqual(
+    fake.savedMessages.map(({ role, mode }) => [role, mode]),
+    [["user", "HUMAN_SUPPORT"]],
+  );
+});
+
+// The file that renders each guide's page.
+const GUIDE_PAGE_SOURCES = {
+  "/app": ["routes/app._index.tsx"],
+  "/app/preset-donation/add": ["components/AddCampaign.tsx"],
+  "/app/preset-donation?tab=campaign": ["components/CampaignList.tsx"],
+  "/app/preset-donation?tab=configuration": ["components/ConfigurationTab.tsx"],
+  "/app/roundup": ["routes/app.roundup.tsx"],
+  "/app/portion-sale?tab=settings": ["routes/app.portion-sale.tsx"],
+  "/app/payment-recovery": ["routes/app.payment-recovery.tsx"],
+  "/app/email-settings": ["routes/app.email-settings.tsx"],
+  "/app/donation-activity": ["routes/app.donation-activity.tsx"],
+  "/app/track-donation": ["routes/app.track-donation.tsx"],
+  "/app/pricing": ["routes/app.pricing.tsx"],
+};
+
+test("every guide step points at a field that exists on its page", async () => {
+  const { CHATBOT_GUIDES } = await loadEsmHelper("../app/utils/chatbot-guides.ts");
+  for (const [key, { href, steps }] of Object.entries(CHATBOT_GUIDES)) {
+    let page = href;
+    for (const step of steps) {
+      page = step.href ?? page;
+      const files = GUIDE_PAGE_SOURCES[page];
+      assert.ok(files, `${key} opens an unknown page: ${page}`);
+      const source = (
+        await Promise.all(
+          files.map((file) =>
+            readFile(new URL(`../app/${file}`, import.meta.url), "utf8"),
+          ),
+        )
+      ).join("\n");
+      const marker = step.target.startsWith("config-")
+        ? "data-guide={`config-${id}`}"
+        : `"${step.target}"`;
+      assert.ok(source.includes(marker), `${key}: ${step.target} is missing`);
+    }
+  }
+});
+
+test("help articles only link to pages, guides and articles that exist", async () => {
+  const { HELP_ARTICLES, STARTER_ARTICLES, UPGRADE_ARTICLE } = await loadEsmHelper(
+    "../app/utils/chatbot-help.server.ts",
+  );
+  const { CHATBOT_ACTIONS } = await loadEsmHelper("../app/utils/chatbot-actions.ts");
+  const { CHATBOT_GUIDES } = await loadEsmHelper("../app/utils/chatbot-guides.ts");
+  const asked = new Set();
+  for (const [id, article] of Object.entries(HELP_ARTICLES)) {
+    for (const related of article.related ?? []) {
+      assert.ok(Object.hasOwn(HELP_ARTICLES, related), `${id} relates to ${related}`);
+      assert.notEqual(related, id);
+    }
+    if (article.actionKey) assert.ok(CHATBOT_ACTIONS[article.actionKey], id);
+    if (article.guideKey) assert.ok(CHATBOT_GUIDES[article.guideKey], id);
+    assert.ok(article.answer.length <= 1000, `${id} is too long to send as a reply`);
+    for (const question of article.questions) {
+      const key = question.toLowerCase();
+      assert.ok(!asked.has(key), `"${question}" is listed twice`);
+      asked.add(key);
+    }
+  }
+  for (const id of [...STARTER_ARTICLES, UPGRADE_ARTICLE]) assert.ok(HELP_ARTICLES[id]);
+});
+
+test("an uncovered question is answered without an AI request", async () => {
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => assert.fail("No AI request should be made");
+  try {
+    const fake = makeChatbotPrisma(guideConversation());
+    const route = await loadChatbotRoute(fake.prisma, {
+      containsSensitiveDetails: () => false,
+      findHelp: async () => ({ kind: "uncovered", articleIds: [] }),
+    });
+    const response = await route.action(guideRequest("What is the weather?"));
+    const result = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(result.handoff, true);
+    assert.equal(result.guideKey, null);
+    assert.equal(result.suggestions.length, 3);
+    assert.equal(fake.rateEvents.length, 0);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("the AI gets only related articles, and a failure offers those topics", async () => {
+  const previousApiKey = process.env.GROQ_API_KEY;
+  const previousProvider = process.env.CHATBOT_AI_PROVIDER;
+  const previousFetch = globalThis.fetch;
+  process.env.GROQ_API_KEY = "test-groq-secret";
+  delete process.env.CHATBOT_AI_PROVIDER;
+  let systemMessage;
+  globalThis.fetch = async (_url, init) => {
+    systemMessage = JSON.parse(init.body).messages[0].content;
+    return new Response(null, { status: 429 });
+  };
+  try {
+    const conversation = guideConversation();
+    const fake = makeChatbotPrisma(conversation);
+    const route = await loadChatbotRoute(fake.prisma, {
+      containsSensitiveDetails: () => false,
+      groqModule: await loadEsmHelper("../app/utils/chatbot-groq.server.ts"),
+      findHelp: async () => ({
+        kind: "search",
+        articleIds: ["refunds", "codOrders"],
+      }),
+    });
+    const response = await route.action(guideRequest("money back on unpaid order"));
+    const result = await response.json();
+    assert.match(systemMessage, /## How do I refund a donation\?/);
+    assert.match(systemMessage, /Cash on Delivery/);
+    assert.doesNotMatch(systemMessage, /round-up block/);
+    assert.equal(response.status, 200);
+    assert.deepEqual(result.suggestions, [
+      "Question for refunds",
+      "Question for codOrders",
+    ]);
+    assert.equal(conversation.aiRequestToken, null);
+    assert.deepEqual(
+      fake.savedMessages.map(({ role }) => role),
+      ["user", "assistant"],
+    );
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousApiKey === undefined) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = previousApiKey;
+    if (previousProvider !== undefined)
+      process.env.CHATBOT_AI_PROVIDER = previousProvider;
+  }
+});
+
+test("the AI provider can be Groq, a local model or off", async () => {
+  const { getAiProvider } = await loadEsmHelper(
+    "../app/utils/chatbot-groq.server.ts",
+  );
+  assert.equal(getAiProvider({}), null);
+  assert.match(getAiProvider({ GROQ_API_KEY: "k" }).url, /api\.groq\.com/);
+  const local = getAiProvider({ GROQ_API_KEY: "k", CHATBOT_AI_PROVIDER: "ollama" });
+  assert.equal(local.url, "http://127.0.0.1:11434/v1/chat/completions");
+  assert.deepEqual(local.headers, {});
+  assert.equal(getAiProvider({ GROQ_API_KEY: "k", CHATBOT_AI_PROVIDER: "off" }), null);
+});
+
+test("draft replies skip small talk and respect agent assignment", async () => {
+  const conversation = { assignedAgentId: null };
+  const { loader } = await loadCommonJs("../app/routes/api.support.suggestions.tsx", {
+    "../db.server": {
+      default: {
+        chatConversation: { findFirst: async () => conversation },
+        chatMessage: {
+          findMany: async () => [{ content: "hello?" }, { content: "refund please" }],
+        },
+      },
+    },
+    "../utils/support-auth.server": {
+      requireSupportAgent: async () => ({ id: "agent-1" }),
+    },
+    "../utils/chatbot-support": supportModule,
+    "../utils/chatbot-help.server": await loadEsmHelper(
+      "../app/utils/chatbot-help.server.ts",
+    ),
+    "../utils/chatbot-matcher.server": {
+      findHelp: async (text) => ({
+        kind: "answer",
+        articleIds: [text === "hello?" ? "greeting" : "refunds"],
+      }),
+    },
+  });
+  const request = () => ({
+    request: new Request(
+      `https://app.example/api/support/suggestions?conversationId=${validConversationId}`,
+    ),
+  });
+  const { drafts } = await (await loader(request())).json();
+  assert.deepEqual(drafts.map(({ title }) => title), ["How do I refund a donation?"]);
+  conversation.assignedAgentId = "agent-2";
+  assert.equal((await loader(request())).status, 409);
 });
 
 test("Groq 429 and credential errors become safe client responses", async () => {
@@ -651,4 +916,33 @@ test("history cursors decode safely and order messages by timestamp then id", as
   assert.deepEqual(pagination.chatMessageBeforeWhere(decoded.cursor).OR[0], {
     createdAt: { lt: decoded.cursor.createdAt },
   });
+});
+
+test("reply rules fix word order and keep names, links and meaning", async () => {
+  const distance = await loadEsmHelper("../app/utils/edit-distance.ts");
+  const fixes = await loadCommonJs("../app/utils/reply-fixes.ts", {
+    "./edit-distance": distance,
+  });
+  const fix = (text) => fixes.fixSentences(fixes.expandShorthand(text));
+  assert.equal(fix("hi hw can help i u"), "Hi, how can I help you?");
+  assert.equal(fix("we has fix the issue"), "We have fixed the issue.");
+  assert.equal(
+    fix("pls open https://x.example/u?ur=i and check"),
+    "Please open https://x.example/u?ur=i and check.",
+  );
+  for (const correct of [
+    "You can check now.",
+    "I can help you with that.",
+    "Is it working now?",
+    "It is working now.",
+    "We have a refund policy on our website.",
+    "I have changes to share with you.",
+    "What you see is normal.",
+  ]) {
+    assert.equal(fix(correct), correct);
+  }
+  assert.equal(fixes.guessWord("campin", []), "campaign");
+  assert.ok(fixes.mayBeName("Hi Sonali", 3));
+  assert.ok(fixes.mayBeName("Ask Priyanka", 4));
+  assert.ok(!fixes.mayBeName("Sory for that", 0));
 });

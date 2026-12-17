@@ -7,6 +7,8 @@ import polarisTranslations from "@shopify/polaris/locales/en.json";
 import { ChatbotSupport } from "../components/ChatbotSupport";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
+import { STARTER_ARTICLES, UPGRADE_ARTICLE } from "../utils/chatbot-help.server";
+import { suggestedQuestions } from "../utils/chatbot-matcher.server";
 import polarisStyles from "@shopify/polaris/build/esm/styles.css?url";
 import chatbotStyles from "../styles/chatbot.css?url";
 
@@ -18,6 +20,7 @@ export const links = () => [
 export const loader = async ({ request }: LoaderFunctionArgs) => {
     const { session } = await authenticate.admin(request);
     const shop = session?.shop;
+    let isOnHighestPlan = false;
 
     if (shop) {
         const url = new URL(request.url);
@@ -28,6 +31,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
         // Auto-assign free Basic plan for new installs or missing subscriptions
         const subscription = await prisma.planSubscription.findUnique({ where: { shop } });
+        isOnHighestPlan =
+            subscription?.status === "active" && subscription.plan === "pro";
         if (!subscription) {
             await prisma.planSubscription.create({
                 data: {
@@ -63,11 +68,20 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     }
 
     // eslint-disable-next-line no-undef
-    return { apiKey: process.env.SHOPIFY_API_KEY || "", shop: shop || "" };
+    const apiKey = process.env.SHOPIFY_API_KEY || "";
+    return {
+        apiKey,
+        shop: shop || "",
+        starterQuestions: suggestedQuestions(
+            isOnHighestPlan
+                ? STARTER_ARTICLES
+                : [...STARTER_ARTICLES, UPGRADE_ARTICLE],
+        ),
+    };
 };
 
 export default function App() {
-    const { apiKey, shop } = useLoaderData<typeof loader>();
+    const { apiKey, shop, starterQuestions } = useLoaderData<typeof loader>();
 
     return (
         <AppProvider embedded apiKey={apiKey}>
@@ -92,7 +106,7 @@ export default function App() {
                     <Link to="/app/help">Help</Link>
                 </ui-nav-menu>
                 <Outlet />
-                <ChatbotSupport shop={shop} />
+                <ChatbotSupport shop={shop} starterQuestions={starterQuestions} />
             </PolarisProvider>
         </AppProvider>
     );

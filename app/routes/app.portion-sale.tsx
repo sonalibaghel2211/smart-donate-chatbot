@@ -368,7 +368,7 @@ export default function PosDonation() {
         const renderSettings = () => (
         <div style={{ display: "flex", gap: "24px", alignItems: "flex-start" }}>
             <div style={{ flex: 1, backgroundColor: "#fff", border: "1px solid #EBEBEB", borderRadius: "8px", padding: "24px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "24px" }}>
+                <div data-guide="portion-status" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "24px" }}>
                     <div>
                         <div style={{ fontSize: "16px", fontWeight: "bold", marginBottom: "4px" }}>
                             General Status <span style={{ padding: "2px 10px", background: settings.enabled ? "#eafff0" : "#fff4e5", color: settings.enabled ? "#1a512e" : "#8e4b0b", borderRadius: "20px", fontSize: "11px", marginLeft: "10px", fontWeight: "600" }}>{settings.enabled ? "Active" : "Inactive"}</span>
@@ -414,7 +414,7 @@ export default function PosDonation() {
                 </div>
 
                 <div style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
-                    <div role="tablist" style={{ display: "flex", borderBottom: "1px solid #EBEBEB" }}>
+                    <div role="tablist" data-guide="portion-basis" style={{ display: "flex", borderBottom: "1px solid #EBEBEB" }}>
                         <button
                             type="button"
                             role="tab"
@@ -439,7 +439,7 @@ export default function PosDonation() {
                         Apply a percentage or fixed amount from {settings.donationBasis === "order" ? "the order total" : "each product"} as a donation.
                     </div>
 
-                    <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                    <div data-guide="portion-type" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
                         <div style={{ fontSize: "14px", fontWeight: "600" }}>Donation Type</div>
                         <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
                             <div style={{ display: "flex", gap: "20px", alignItems: "center" }}>
@@ -479,7 +479,7 @@ export default function PosDonation() {
                         </div>
                     </div>
 
-                    <div style={{ display: "flex", gap: "16px" }}>
+                    <div data-guide="portion-value" style={{ display: "flex", gap: "16px" }}>
                         <div style={{ flex: 1 }}>
                             <s-text-field
                                 label={settings.donationType === "percentage" ? "Donation Percentage" : "Donation Amount"}

@@ -153,6 +153,8 @@ async function loadChatbotRoute(
     }),
   };
   return loadCommonJs("../app/routes/api.chatbot.tsx", {
+    "../utils/support-push.server": { queueSupportPush: () => {} },
+    "../utils/chat-request.server": await loadCommonJs("../app/utils/chat-request.server.ts"),
     "../shopify.server": {
       authenticate: { admin: async () => ({ session: { shop: "alpha.myshopify.com" } }) },
     },
@@ -703,6 +705,7 @@ test("agent assignment waits for an explicit join and replies activate the threa
     assertSameOrigin: () => {},
   };
   const listRoute = await loadCommonJs("../app/routes/api.support.conversations.tsx", {
+    "../utils/support-push.server": { queueSupportPush: () => {} },
     "../db.server": { default: prisma },
     "../utils/support-auth.server": supportAuth,
     "../utils/chatbot-support": { CHAT_SUPPORT_STATUS: statuses },

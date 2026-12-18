@@ -2,6 +2,8 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { randomUUID } from "node:crypto";
 import { authenticate } from "../shopify.server";
 import prisma from "../db.server";
+import { queueSupportPush } from "../utils/support-push.server";
+import { readJsonPayload } from "../utils/chat-request.server";
 import {
   CHATBOT_ACTIONS,
   type ChatbotActionKey,
@@ -152,6 +154,7 @@ async function responseAfterHumanHandoff(
     message,
   );
   if (!status) return null;
+  queueSupportPush({ kind: "customer_message", conversationId });
   return jsonResponse({
     status,
     conversationId,
@@ -169,51 +172,6 @@ function jsonResponse(
     status,
     headers: { ...JSON_HEADERS, ...additionalHeaders },
   });
-}
-
-async function readJsonPayload(
-  request: Request,
-): Promise<
-  | { ok: true; payload: unknown }
-  | { ok: false; status: 400 | 413; error: string }
-> {
-  const contentLength = Number(request.headers.get("content-length") || 0);
-  if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BYTES) {
-    return { ok: false, status: 413, error: "Request is too large." };
-  }
-
-  const reader = request.body?.getReader();
-  if (!reader) {
-    return { ok: false, status: 400, error: "Send a valid JSON request." };
-  }
-
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  try {
-    let chunk = await reader.read();
-    while (!chunk.done) {
-      const { value } = chunk;
-      totalBytes += value.byteLength;
-      if (totalBytes > MAX_REQUEST_BYTES) {
-        await reader.cancel();
-        return { ok: false, status: 413, error: "Request is too large." };
-      }
-      chunks.push(value);
-      chunk = await reader.read();
-    }
-
-    const body = new Uint8Array(totalBytes);
-    let offset = 0;
-    for (const chunk of chunks) {
-      body.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return { ok: true, payload: JSON.parse(new TextDecoder().decode(body)) };
-  } catch {
-    return { ok: false, status: 400, error: "Send a valid JSON request." };
-  } finally {
-    reader.releaseLock();
-  }
 }
 
 function isConversationId(value: unknown): value is string {
@@ -468,7 +426,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { session } = await authenticate.admin(request);
 
-  const parsedBody = await readJsonPayload(request);
+  const parsedBody = await readJsonPayload(request, MAX_REQUEST_BYTES);
   if (!parsedBody.ok) {
     return jsonResponse({ error: parsedBody.error }, parsedBody.status);
   }
@@ -572,6 +530,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         return {
           conversationId: currentId,
           status: CHAT_SUPPORT_STATUS.WAITING_FOR_AGENT,
+          startedSupport: true,
         } as const;
       });
 
@@ -587,9 +546,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       }
       if ("conversationId" in humanConversation) {
         abortModelRequest(session.shop, humanConversation.conversationId);
+        if (humanConversation.startedSupport) {
+          queueSupportPush({ kind: "new_request", conversationId: humanConversation.conversationId });
+        }
       }
       return jsonResponse({
-        ...humanConversation,
+        conversationId: humanConversation.conversationId,
+        status: humanConversation.status,
         message:
           humanConversation.status === CHAT_SUPPORT_STATUS.ACTIVE_HUMAN_SUPPORT
             ? "A support agent has joined the conversation."
@@ -794,6 +757,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         });
         return true;
       });
+      if (conversationId) queueSupportPush({ kind: "customer_message", conversationId });
       return jsonResponse({
         status: currentStatus,
         conversationId,

@@ -146,7 +146,18 @@ Register the exact value of `SUPPORT_OIDC_REDIRECT_URI` as an allowed callback/r
 
 For a release containing human support, first back up the database and run `npx prisma migrate deploy` against the target `DATABASE_URL`. This applies the human-support and support-quality migrations, including the support tables, AI request lease fields, and separate rate-limit channel. Then deploy the application code and configure the environment variables above. Do not run a Shopify deployment command as part of this database setup. Confirm the daily cron job still calls `/api/cron/chatbot-cleanup` with `CRON_SECRET`.
 
-The current web inbox is available at `/support`. All allowlisted agents share this cross-store inbox; customer-facing conversation reads and writes are scoped to the authenticated Shopify shop. The Android app and push notifications are not implemented. Before building a native client, add a native OIDC authorization-code-with-PKCE flow and a documented short-lived bearer-token issuance, refresh, and revocation contract. Do not embed the web client secret in an Android app. Register and authorize FCM device tokens only when implementing that app.
+The web inbox at `/support` is shared by allowlisted agents. Merchant reads and writes stay scoped to their authenticated Shopify shop. See the [Android app setup and phone acceptance checklist](android-support-app/README.md) and the [mobile API contract](docs/MOBILE_SUPPORT_API.md).
+
+### Mobile support configuration
+
+- `SUPPORT_OIDC_ANDROID_CLIENT_ID` is the public/native client at the existing OIDC issuer. Comma-separated client IDs are supported. Register the exact callback URI and enable PKCE S256.
+- `SUPPORT_MOBILE_ACCESS_TTL_SECONDS` defaults to `900` and accepts 1–3600.
+- `SUPPORT_MOBILE_REFRESH_TTL_DAYS` defaults to `30` and accepts 1–365. Rotation issues a replacement expiry.
+- `FCM_ENABLED` defaults to `false`. Set it to `true` after configuring Firebase.
+- `FIREBASE_SERVICE_ACCOUNT_JSON` is raw or base64-encoded service account JSON stored in the server's secret store. The account needs permission to send FCM HTTP v1 messages.
+- The cleanup cron also removes expired and revoked mobile refresh records after seven days.
+
+For staging, confirm the Android application ID before registering the app with Firebase and your identity provider. Back up the staging database, run `npx prisma migrate deploy` with the staging connection, deploy the server code, then set the new environment variables and restart. Use the [staging phone checklist](android-support-app/README.md#verify-a-real-staging-phone) after building the configured APK.
 
 ---
 

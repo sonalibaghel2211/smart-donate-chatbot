@@ -19,7 +19,8 @@
     "prisma": "prisma",
     "graphql-codegen": "graphql-codegen",
     "vite": "vite",
-    "typecheck": "react-router typegen && tsc --noEmit"
+    "typecheck": "react-router typegen && tsc --noEmit",
+    "test:support": "node --test tests/human-support.test.mjs tests/mobile-support.test.mjs"
   },
   "type": "module",
   "engines": {
@@ -42,8 +43,10 @@
     "@types/pdfkit": "^0.17.6",
     "chart.js": "^4.5.1",
     "dotenv": "^17.4.0",
+    "firebase-admin": "13.7.0",
     "harper.js": "^3.2.0",
     "isbot": "^5.1.31",
+    "jose": "5.10.0",
     "nodemailer": "^8.0.5",
     "openid-client": "^6.9.1",
     "pdfkit": "^0.18.0",
@@ -89,7 +92,10 @@
     "proxy-addr": "2.0.8",
     "cross-spawn": "7.1.2",
     "shell-quote": "1.12.0",
-    "liquidjs": "10.31.0"
+    "liquidjs": "10.31.0",
+    "firebase-admin": {
+      "@firebase/database-types": "1.0.22"
+    }
   },
   "author": "gwl"
 }

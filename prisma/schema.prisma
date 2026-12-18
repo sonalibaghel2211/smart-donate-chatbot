@@ -491,11 +491,14 @@ model SupportAgent {
   assignedConversations ChatConversation[]        @relation("AssignedConversations")
   messages              ChatMessage[]
   conversationReads     SupportConversationRead[]
+  mobileRefreshTokens   SupportMobileRefreshToken[]
+  devices               SupportDevice[]
 }
 
 model SupportAgentSession {
   id        String       @id @default(uuid())
   agentId   String
+  mobileFamilyId String?
   tokenHash String       @unique
   expiresAt DateTime
   createdAt DateTime     @default(now())
@@ -503,6 +506,39 @@ model SupportAgentSession {
 
   @@index([agentId, expiresAt])
   @@index([expiresAt])
+  @@index([mobileFamilyId])
+}
+
+model SupportMobileRefreshToken {
+  id        String       @id @default(uuid())
+  agentId   String
+  familyId  String
+  tokenHash String       @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  revokedAt DateTime?
+  createdAt DateTime     @default(now())
+  agent     SupportAgent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+  @@index([familyId])
+  @@index([expiresAt])
+}
+
+model SupportDevice {
+  id             String       @id @default(uuid())
+  agentId        String
+  mobileFamilyId String
+  fcmToken       String       @unique @db.VarChar(512)
+  platform       String       @default("android")
+  appVersion     String?      @db.VarChar(32)
+  deviceName     String?      @db.VarChar(191)
+  lastSeenAt     DateTime     @default(now())
+  createdAt      DateTime     @default(now())
+  agent          SupportAgent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+
+  @@index([agentId])
+  @@index([mobileFamilyId])
 }
 
 model SupportAuthState {

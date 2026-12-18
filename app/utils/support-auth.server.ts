@@ -40,7 +40,7 @@ function randomToken() {
   return randomBytes(32).toString("base64url");
 }
 
-function getOidcConfiguration() {
+export function getOidcConfiguration() {
   oidcConfiguration ??= oidc.discovery(
     new URL(requiredEnvironment("SUPPORT_OIDC_ISSUER")),
     requiredEnvironment("SUPPORT_OIDC_CLIENT_ID"),
@@ -187,7 +187,7 @@ export async function getSupportAgent(request: Request) {
   });
   if (!session) return null;
   if (session.expiresAt <= new Date()) {
-    await prisma.supportAgentSession.delete({ where: { id: session.id } });
+    await prisma.supportAgentSession.deleteMany({ where: { id: session.id } });
     return null;
   }
   if (!allowedAgentEmails().has(session.agent.email.toLowerCase())) return null;

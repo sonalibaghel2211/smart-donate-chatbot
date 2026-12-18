@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.SmartDonate" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">#5D4192</item>
+    </style>
+</resources>

@@ -5,6 +5,7 @@ import {
   requireSupportAgent,
 } from "../utils/support-auth.server";
 import { CHAT_SUPPORT_STATUS } from "../utils/chatbot-support";
+import { queueSupportPush } from "../utils/support-push.server";
 
 const SUPPORT_STATUSES = [
   CHAT_SUPPORT_STATUS.WAITING_FOR_AGENT,
@@ -190,7 +191,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       data: { assignedAgentId, status: nextStatus },
     });
     if (updated.count !== 1) return { error: "changed" } as const;
-    return { status: nextStatus, assignedAgentId } as const;
+    const notifyAssignee = payload.action === "assign" && assignedAgentId &&
+      assignedAgentId !== agent.id && assignedAgentId !== conversation.assignedAgentId;
+    return { status: nextStatus, assignedAgentId, notifyAssignee, conversationId: conversation.id } as const;
   });
 
   if ("error" in result) {
@@ -210,5 +213,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             : "Conversation changed while this update was being applied. Refresh and try again.";
     return Response.json({ error }, { status });
   }
-  return Response.json(result);
+  if (result.notifyAssignee && result.assignedAgentId) {
+    queueSupportPush({ kind: "assigned", conversationId: result.conversationId, agentId: result.assignedAgentId });
+  }
+  return Response.json({ status: result.status, assignedAgentId: result.assignedAgentId });
 };

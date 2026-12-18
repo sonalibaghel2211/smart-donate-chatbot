@@ -1,0 +1,21 @@
+ALTER TABLE `Donation`
+  ADD COLUMN `tributeType` VARCHAR(191) NULL,
+  ADD COLUMN `honoreeName` VARCHAR(191) NULL,
+  ADD COLUMN `tributeMessage` TEXT NULL,
+  ADD COLUMN `isAnonymous` BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE `RoundUpDonationLog`
+  ADD COLUMN `donorEmail` VARCHAR(191) NULL,
+  ADD COLUMN `donorName` VARCHAR(191) NULL,
+  ADD COLUMN `tributeType` VARCHAR(191) NULL,
+  ADD COLUMN `honoreeName` VARCHAR(191) NULL,
+  ADD COLUMN `tributeMessage` TEXT NULL,
+  ADD COLUMN `isAnonymous` BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE `RecurringDonationLog`
+  ADD COLUMN `donorEmail` VARCHAR(191) NULL,
+  ADD COLUMN `donorName` VARCHAR(191) NULL,
+  ADD COLUMN `tributeType` VARCHAR(191) NULL,
+  ADD COLUMN `honoreeName` VARCHAR(191) NULL,
+  ADD COLUMN `tributeMessage` TEXT NULL,
+  ADD COLUMN `isAnonymous` BOOLEAN NOT NULL DEFAULT false;

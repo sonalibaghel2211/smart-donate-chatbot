@@ -1,0 +1,86 @@
+client_id = "93f91dc359eb11601c0e8eb8699d1cc9"
+name = "Smart Donate Enhancement Test"
+application_url = "https://smart-donate-chatbot-production.up.railway.app"
+embedded = true
+
+[webhooks]
+api_version = "2026-10"
+
+  [[webhooks.subscriptions]]
+  topics = ["app/scopes_update"]
+  uri = "/webhooks/app/scopes_update"
+
+  [[webhooks.subscriptions]]
+  topics = ["orders/create"]
+  uri = "/webhooks/orders/create"
+
+  [[webhooks.subscriptions]]
+  topics = ["orders/paid"]
+  uri = "/webhooks/orders/create"
+
+  [[webhooks.subscriptions]]
+  topics = ["app/uninstalled"]
+  uri = "/webhooks/app/uninstalled"
+
+  [[webhooks.subscriptions]]
+  topics = ["orders/cancelled"]
+  uri = "/webhooks/orders/cancelled"
+
+  [[webhooks.subscriptions]]
+  topics = ["refunds/create"]
+  uri = "/webhooks/refunds/create"
+
+  [[webhooks.subscriptions]]
+  topics = ["subscription_billing_attempts/failure"]
+  uri = "/webhooks/subscription_billing_attempts/failure"
+
+  [[webhooks.subscriptions]]
+  topics = ["subscription_billing_attempts/success"]
+  uri = "/webhooks/subscription_billing_attempts/success"
+
+  [[webhooks.subscriptions]]
+  topics = ["subscription_contracts/create"]
+  uri = "/webhooks/subscription_contracts/create"
+
+  [[webhooks.subscriptions]]
+  topics = ["subscription_contracts/update"]
+  uri = "/webhooks/subscription_contracts/update"
+
+  [[webhooks.subscriptions]]
+  topics = ["app_subscriptions/update"]
+  uri = "/webhooks/app_subscriptions/update"
+
+  [[webhooks.subscriptions]]
+  compliance_topics = ["customers/data_request"]
+  uri = "/webhooks/customers/data_request"
+
+  [[webhooks.subscriptions]]
+  compliance_topics = ["customers/redact"]
+  uri = "/webhooks/customers/redact"
+
+  [[webhooks.subscriptions]]
+  compliance_topics = ["shop/redact"]
+  uri = "/webhooks/shop/redact"
+
+[access_scopes]
+scopes = "read_customers,write_customers,read_orders,read_locales,read_publications,read_purchase_options,read_customer_payment_methods,write_orders,write_products,write_publications,write_purchase_options,write_draft_orders,read_own_subscription_contracts,write_own_subscription_contracts"
+
+[auth]
+redirect_urls = [
+  "https://smart-donate-chatbot-production.up.railway.app/auth/callback",
+  "https://smart-donate-chatbot-production.up.railway.app/api/auth"
+]
+
+[app_proxy]
+url = "https://smart-donate-chatbot-production.up.railway.app/"
+subpath = "smart-donate"
+prefix = "apps"
+
+[build]
+automatically_update_urls_on_dev = true
+
+# Storefront fetches use the shop domain (app proxy and cart.js). Extension
+# assets are served by Shopify. The only external host is the Powered-by link.
+[network_access]
+allowed_sources = []
+allowed_navigation_hosts = ["www.galaxyweblinks.com"]

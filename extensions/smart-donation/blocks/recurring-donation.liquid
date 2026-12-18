@@ -1,0 +1,664 @@
+{% assign global_enabled = app.metafields.common.enabled.value %}
+{% assign is_donation = false %}
+{% if product.tags contains 'Donation' or product.tags contains 'donation' or product.type contains 'Donation' or product.type contains 'donation' %}
+  {% assign is_donation = true %}
+{% endif %}
+
+{% unless is_donation %}
+  {% for group in product.selling_plan_groups %}
+    {% if group.name contains "Recurring Donation" or group.name == "Recurring Donations" %}
+      {% assign is_donation = true %}
+      {% break %}
+    {% endif %}
+  {% endfor %}
+{% endunless %}
+
+{% if is_donation and product.selling_plan_groups.size > 0 and global_enabled != false %}
+  <div id="donation-widget-container" class="rc-premium-outer">
+    
+    <!-- Loading State -->
+    <div id="donation-loading" class="rc-loading-overlay" style="display: none;">
+      <div class="rc-spinner"></div>
+      <span>Verifying subscription status...</span>
+    </div>
+
+    <!-- Active Subscription UI -->
+    <div id="subscription-management-ui" class="rc-active-panel" style="display: none;">
+      <div class="rc-active-header">
+        <div class="rc-active-icon">✨</div>
+        <h4 class="rc-title">Your Active Support</h4>
+      </div>
+      <div id="active-subscription-message" class="rc-active-body">
+        Thank you! You are currently support us with a <span id="current-plan-name" class="rc-plan-badge"></span> donation.
+      </div>
+      <div class="rc-action-row">
+        <button id="btn-switch-plan" class="rc-btn-accent">
+          Switch to <span id="other-plan-name"></span>
+        </button>
+        <button id="btn-cancel-subscription" class="rc-btn-ghost">
+          Cancel Subscription
+        </button>
+      </div>
+    </div>
+
+    <!-- Normal Purchase UI -->
+    <div id="donation-purchase-ui" class="rc-purchase-panel">
+      <h4 class="rc-title">
+        {{ block.settings.heading | default: "Donation Frequency" }}
+      </h4>
+      
+      <div class="rc-toggle-container">
+        <label class="rc-toggle-option">
+          <input type="radio" name="donation_type_toggle" value="one_time" checked onchange="updateSellingPlanUi()">
+          <div class="rc-toggle-pill"><span>One-time</span><small>Give once</small></div>
+        </label>
+        
+        <label class="rc-toggle-option">
+          <input type="radio" name="donation_type_toggle" value="recurring" onchange="updateSellingPlanUi()">
+          <div class="rc-toggle-pill"><span>Recurring</span><small>Support regularly</small></div>
+        </label>
+        <div class="rc-toggle-slider"></div>
+      </div>
+
+      <div id="recurring-plan-options" class="rc-plan-selector" style="display: none;">
+        <p class="rc-selector-hint">Choose your supporting frequency:</p>
+        <div class="rc-select-group">
+          <select id="recurring-selling-plan-select" class="rc-fancy-select" onchange="updateHiddenSellingPlanInput()">
+            {% assign seen_plans = "" %}
+            {% for group in product.selling_plan_groups %}
+              {% if group.name contains "Recurring Donation" or group.name == "Recurring Donations" %}
+                {% for plan in group.selling_plans %}
+                  {% assign plan_name_lower = plan.name | downcase %}
+                  {% unless seen_plans contains plan_name_lower %}
+                    <option value="{{ plan.id }}" data-description="{{ plan.description }}" data-interval="{{ plan.billing_policy.interval }}" data-interval-count="{{ plan.billing_policy.interval_count }}">{{ plan.name }}</option>
+                    {% assign seen_plans = seen_plans | append: plan_name_lower | append: "," %}
+                  {% endunless %}
+                {% endfor %}
+              {% endif %}
+            {% endfor %}
+          </select>
+          <div class="rc-select-arrow">▼</div>
+        </div>
+        <p id="recurring-plan-details-text" style="font-size: 12px; margin-top: 10px; color: #5c5f62; line-height: 1.4; font-weight: 500;"></p>
+      </div>
+    </div>
+
+    <!-- Galaxy Branding (conditionally shown for Basic plan) -->
+    <div id="rc-galaxy-branding-{{ block.id }}" class="rc-galaxy-branding" style="display:none;">
+      Powered by <a href="https://www.galaxyweblinks.com/" target="_blank" rel="noopener">Galaxy Weblinks Inc.</a>
+    </div>
+
+    <style>
+      .rc-galaxy-branding {
+        padding: 12px 24px 16px;
+        text-align: center;
+        font-size: 11px;
+        color: #9ca3af;
+        font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      }
+      .rc-galaxy-branding a {
+        color: #6C4A79;
+        text-decoration: none;
+        font-weight: 600;
+      }
+      .rc-galaxy-branding a:hover {
+        text-decoration: underline;
+      }
+      .rc-premium-outer {
+        box-sizing: border-box;
+        width: 100%;
+        max-width: 1120px;
+        min-width: 0;
+        margin: 24px auto;
+        position: relative;
+        font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      }
+      .rc-loading-overlay {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        padding: 40px;
+        background: rgba(255,255,255,0.9);
+        backdrop-filter: blur(4px);
+        border-radius: 18px;
+        color: #6d7175;
+        font-size: 14px;
+        z-index: 10;
+        border: 1px solid #f0f1f2;
+      }
+      .rc-spinner {
+        width: 28px;
+        height: 28px;
+        border: 3px solid #f3f3f3;
+        border-top: 3px solid #6C4A79;
+        border-radius: 50%;
+        animation: rc-spin 0.8s linear infinite;
+      }
+      @keyframes rc-spin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+      }
+      .rc-active-panel, .rc-purchase-panel {
+        box-sizing: border-box;
+        background: #fff;
+        border: 1px solid #e7e2e9;
+        border-radius: 12px;
+        padding: clamp(18px, 3vw, 24px);
+        box-shadow: 0 1px 3px rgba(27, 22, 31, .04);
+      }
+      .rc-active-header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 16px;
+      }
+      .rc-active-icon {
+        font-size: 20px;
+      }
+      .rc-title {
+        margin: 0 0 16px;
+        font-size: 17px;
+        font-weight: 700;
+        color: #35283c;
+        letter-spacing: -0.02em;
+      }
+      .rc-active-body {
+        font-size: 14.5px;
+        color: #4a4a4a;
+        line-height: 1.6;
+        margin-bottom: 24px;
+      }
+      .rc-plan-badge {
+        display: inline-block;
+        padding: 2px 10px;
+        background: #f2eff3;
+        color: #62536a;
+        border-radius: 5px;
+        font-weight: 700;
+        font-size: 13px;
+      }
+      .rc-action-row {
+        display: flex;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .rc-btn-accent {
+        padding: 12px 24px;
+        background: #6C4A79;
+        color: #fff;
+        border: none;
+        border-radius: 7px;
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: background-color 0.16s ease;
+      }
+      .rc-btn-accent:hover {
+        background: #5a3d65;
+        transform: none;
+      }
+      .rc-btn-ghost {
+        padding: 12px 20px;
+        background: transparent;
+        color: #6d7175;
+        border: 1px solid #dfe3e8;
+        border-radius: 7px;
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.2s ease;
+      }
+      .rc-btn-ghost:hover {
+        background: #faf8fb;
+        color: #51345c;
+        border-color: #d8cddd;
+      }
+      .rc-toggle-container {
+        position: relative;
+        display: flex;
+        width: 100%;
+        box-sizing: border-box;
+        background: #f3f2f3;
+        padding: 5px;
+        border: 1px solid #e5e3e6;
+        border-radius: 8px;
+        margin-bottom: 18px;
+        isolation: isolate;
+      }
+      .rc-toggle-option {
+        position: relative;
+        flex: 1;
+        cursor: pointer;
+        z-index: 2;
+        min-width: 0;
+      }
+      .rc-toggle-option input {
+        position: absolute;
+        opacity: 0;
+        width: 0;
+        height: 0;
+      }
+      .rc-toggle-pill {
+        display: flex;
+        min-height: 58px;
+        box-sizing: border-box;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        padding: 9px 8px;
+        text-align: center;
+        font-size: 14px;
+        font-weight: 700;
+        color: #716a75;
+        border-radius: 6px;
+        transition: color 0.2s ease;
+      }
+      .rc-toggle-pill small {
+        color: #89818d;
+        font-size: 11px;
+        font-weight: 500;
+        line-height: 1.25;
+      }
+      .rc-toggle-option input:checked + .rc-toggle-pill {
+        color: #51345c;
+      }
+      .rc-toggle-option input:checked + .rc-toggle-pill small {
+        color: #75617d;
+      }
+      .rc-toggle-option input:focus-visible + .rc-toggle-pill {
+        outline: 2px solid #6C4A79;
+        outline-offset: 2px;
+      }
+      .rc-toggle-slider {
+        position: absolute;
+        top: 5px;
+        left: 5px;
+        width: calc(50% - 4px);
+        height: calc(100% - 10px);
+        background: #ffffff;
+        border: 1px solid #e6e3e7;
+        border-radius: 6px;
+        box-shadow: 0 1px 2px rgba(27, 22, 31, .08);
+        transition: transform 0.24s ease;
+        z-index: 1;
+      }
+      .rc-toggle-option:nth-child(2) input:checked ~ .rc-toggle-slider {
+        transform: translateX(100%);
+      }
+      .rc-plan-selector {
+        padding: 16px;
+        border: 1px solid #eee5f1;
+        border-radius: 8px;
+        background: #faf9fb;
+        animation: none;
+      }
+      @keyframes rc-fade-in {
+        from { opacity: 0; transform: translateY(8px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      .rc-selector-hint {
+        font-size: 13px;
+        font-weight: 600;
+        color: #5f5663;
+        margin: 0 0 10px;
+      }
+      .rc-select-group {
+        position: relative;
+        max-width: 320px;
+      }
+      .rc-fancy-select {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 12px 38px 12px 14px;
+        background: #ffffff;
+        border: 1px solid #d9c9df;
+        border-radius: 6px;
+        font-size: 15px;
+        font-weight: 600;
+        color: #35283c;
+        appearance: none;
+        outline: none;
+        transition: all 0.2s ease;
+      }
+      .rc-fancy-select:focus {
+        border-color: #6C4A79;
+        box-shadow: 0 0 0 2px rgba(108, 74, 121, 0.12);
+      }
+      .rc-select-arrow {
+        position: absolute;
+        right: 14px;
+        top: 50%;
+        transform: translateY(-50%);
+        font-size: 10px;
+        color: #919eab;
+        pointer-events: none;
+      }
+      @media screen and (max-width: 480px) {
+        .rc-premium-outer { margin: 16px auto; }
+        .rc-active-panel, .rc-purchase-panel { border-radius: 14px; }
+        .rc-toggle-pill { min-height: 54px; font-size: 13px; }
+        .rc-toggle-pill small { font-size: 10px; }
+        .rc-plan-selector { padding: 13px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .rc-toggle-pill, .rc-toggle-slider, .rc-plan-selector { transition: none; animation: none; }
+      }
+    </style>
+  </div>
+
+  <script>
+    var currentContractId = null;
+    var currentFrequency = null;
+
+    async function checkSubscriptionStatus() {
+      {% if customer %}
+        var customerId = "gid://shopify/Customer/{{ customer.id }}";
+        var shop = "{{ shop.permanent_domain }}";
+        
+        var purchaseUi = document.getElementById('donation-purchase-ui');
+        var loadingUi = document.getElementById('donation-loading');
+        var manageUi = document.getElementById('subscription-management-ui');
+
+        if (purchaseUi) purchaseUi.style.display = 'none';
+        if (loadingUi) loadingUi.style.display = 'flex';
+
+        try {
+          var response = await fetch(`/apps/smart-donate/api/customer/subscription-status?customer_id=${encodeURIComponent(customerId)}`);
+          var data = await response.json();
+
+          if (loadingUi) loadingUi.style.display = 'none';
+
+          if (data.hasSubscription) {
+            currentContractId = data.contractId;
+            currentFrequency = data.frequency;
+            
+            if (manageUi) manageUi.style.display = 'block';
+            var planBadge = document.getElementById('current-plan-name');
+            if (planBadge) planBadge.textContent = data.planName;
+            
+            var otherPlanText = document.getElementById('other-plan-name');
+            var otherPlan = data.frequency === 'monthly' ? 'weekly' : 'monthly';
+            if (otherPlanText) otherPlanText.textContent = otherPlan.charAt(0).toUpperCase() + otherPlan.slice(1);
+            
+            setupActionListeners();
+          } else {
+            if (purchaseUi) purchaseUi.style.display = 'block';
+          }
+        } catch (e) {
+          console.error("Error checking status:", e);
+          if (loadingUi) loadingUi.style.display = 'none';
+          if (purchaseUi) purchaseUi.style.display = 'block';
+        }
+      {% endif %}
+    }
+
+    function setupActionListeners() {
+      var cancelBtn = document.getElementById('btn-cancel-subscription');
+      if (cancelBtn) {
+        cancelBtn.onclick = async function() {
+          if (!confirm("Are you sure you want to cancel your donation subscription?")) return;
+          this.disabled = true;
+          this.textContent = "Cancelling...";
+          try {
+            var response = await fetch('/apps/smart-donate/api/customer/subscription-action', {
+              method: 'POST',
+              body: JSON.stringify({ action: 'CANCEL', contractId: currentContractId }),
+              headers: { 'Content-Type': 'application/json' }
+            });
+            var data = await response.json();
+            if (data.success) {
+              location.reload();
+            } else {
+              alert("Error: " + (data.error || "Unknown error"));
+              this.disabled = false;
+              this.textContent = "Cancel Donation";
+            }
+          } catch(e) {
+            alert("Network error");
+            this.disabled = false;
+            this.textContent = "Cancel Donation";
+          }
+        };
+      }
+
+      var switchBtn = document.getElementById('btn-switch-plan');
+      if (switchBtn) {
+        switchBtn.onclick = async function() {
+          var newFreq = currentFrequency === 'monthly' ? 'weekly' : 'monthly';
+          if (!confirm("Switch your donation to " + newFreq + "?")) return;
+          this.disabled = true;
+          this.textContent = "Switching...";
+          try {
+            var response = await fetch('/apps/smart-donate/api/customer/subscription-action', {
+              method: 'POST',
+              body: JSON.stringify({ action: 'SWITCH', contractId: currentContractId, newFrequency: newFreq }),
+              headers: { 'Content-Type': 'application/json' }
+            });
+            var data = await response.json();
+            if (data.success) {
+              location.reload();
+            } else {
+              alert("Error: " + (data.error || "Unknown error"));
+              this.disabled = false;
+              this.textContent = "Switch to " + newFreq;
+            }
+          } catch(e) {
+            alert("Network error");
+            this.disabled = false;
+            this.textContent = "Switch to " + newFreq;
+          }
+        };
+      }
+    }
+
+    function updateSellingPlanUi() {
+      var isRecurringToggle = document.querySelector('input[name="donation_type_toggle"][value="recurring"]');
+      var planOptions = document.getElementById('recurring-plan-options');
+      if (!isRecurringToggle || !planOptions) return;
+      var isRecurring = isRecurringToggle.checked;
+      planOptions.style.display = isRecurring ? 'block' : 'none';
+      updateHiddenSellingPlanInput();
+    }
+
+    function suppressNativeSellingPlanChoices() {
+      // Hide the theme's native subscriptions component when this app block is
+      // present. Themes can use purchase_option radios instead of selling_plan.
+      document.querySelectorAll('product-subscriptions').forEach(function(widget) {
+        widget.setAttribute('data-smart-donate-native-subscriptions-hidden', 'true');
+        widget.style.setProperty('display', 'none', 'important');
+        widget.querySelectorAll('input, select, button').forEach(function(control) {
+          control.disabled = true;
+        });
+      });
+
+      // Some themes also render selling-plan controls outside that component.
+      var controls = document.querySelectorAll('input[name="selling_plan"], select[name="selling_plan"]');
+      controls.forEach(function(control) {
+        if (control.hasAttribute('data-smart-donate-selling-plan')) return;
+        if (control.type === 'hidden') {
+          control.disabled = true;
+          return;
+        }
+
+        // Shopify themes often render their own purchase-option radios next to
+        // the product options. This block provides the single customer-facing
+        // selector, so disable and hide the theme's duplicate control.
+        control.disabled = true;
+        var wrapper = control.closest('fieldset') ||
+          control.closest('.product-form__input') ||
+          control.closest('[class*="selling-plan" i]') ||
+          control.parentElement?.parentElement;
+        if (wrapper && !wrapper.hasAttribute('data-smart-donate-native-plan-hidden')) {
+          wrapper.setAttribute('data-smart-donate-native-plan-hidden', 'true');
+          wrapper.style.setProperty('display', 'none', 'important');
+        }
+      });
+
+      // Keep this block authoritative if a theme redraws its product form.
+      if (!window.__smartDonatePlanObserver && document.body) {
+        window.__smartDonatePlanObserver = new MutationObserver(function() {
+          suppressNativeSellingPlanChoices();
+        });
+        window.__smartDonatePlanObserver.observe(document.body, { childList: true, subtree: true });
+      }
+    }
+
+    function updateHiddenSellingPlanInput() {
+      var form = document.querySelector('form[action^="/cart/add"], form[action*="/cart/add"], form[id^="product-form"], form.shopify-product-form');
+      var detailsTextEl = document.getElementById('recurring-plan-details-text');
+      suppressNativeSellingPlanChoices();
+
+      if (form) {
+        var isRecurringToggle = document.querySelector('input[name="donation_type_toggle"][value="recurring"]');
+        var isRecurring = isRecurringToggle ? isRecurringToggle.checked : false;
+        var existingInput = form.querySelector('input[name="selling_plan"][data-smart-donate-selling-plan]');
+        var existingPropInput = form.querySelector('input[name="properties[_selling_plan_id]"][data-smart-donate-selling-plan]');
+
+        if (isRecurring) {
+          var select = document.getElementById('recurring-selling-plan-select');
+          var selectedPlanId = select ? select.value : null;
+
+          if (detailsTextEl && select) {
+            var selectedOption = select.options[select.selectedIndex];
+            var desc = selectedOption?.getAttribute('data-description') || '';
+            var interval = selectedOption?.getAttribute('data-interval') || 'month';
+            var intervalCount = parseInt(selectedOption?.getAttribute('data-interval-count') || '1', 10);
+            
+            if (desc && desc.includes('interval:')) {
+              var intervalMatch = desc.match(/interval:(\w+)/);
+              var countMatch = desc.match(/interval_count:(\d+)/);
+              if (intervalMatch) {
+                interval = intervalMatch[1].toLowerCase();
+              }
+              if (countMatch) {
+                intervalCount = parseInt(countMatch[1], 10);
+              }
+            }
+
+            var frequencyText = interval;
+            if (intervalCount > 1) {
+              frequencyText = intervalCount + ' ' + interval + 's';
+            }
+            detailsTextEl.textContent = 'You will be charged your chosen donation amount today, and automatically every ' + frequencyText + ' thereafter. Cancel anytime.';
+            detailsTextEl.style.display = 'block';
+          }
+
+          if (selectedPlanId) {
+            if (!existingInput) {
+              existingInput = document.createElement('input');
+              existingInput.type = 'hidden';
+              existingInput.name = 'selling_plan';
+              existingInput.setAttribute('data-smart-donate-selling-plan', 'true');
+              form.appendChild(existingInput);
+            }
+            existingInput.value = selectedPlanId;
+            if (!existingPropInput) {
+              existingPropInput = document.createElement('input');
+              existingPropInput.type = 'hidden';
+              existingPropInput.name = 'properties[_selling_plan_id]';
+              existingPropInput.setAttribute('data-smart-donate-selling-plan', 'true');
+              form.appendChild(existingPropInput);
+            }
+            existingPropInput.value = selectedPlanId;
+          }
+        } else {
+          if (existingInput) existingInput.remove();
+          if (existingPropInput) existingPropInput.remove();
+          if (detailsTextEl) {
+            detailsTextEl.style.display = 'none';
+          }
+        }
+      }
+    }
+
+    (function() {
+      const originalFetch = window.fetch;
+      window.fetch = async function() {
+        let [resource, config] = arguments;
+        let urlStr = (typeof resource === 'string') ? resource : (resource instanceof Request ? resource.url : '');
+        if (urlStr.includes('/cart/add') && config && config.body) {
+          const isRecurring = document.querySelector('input[name="donation_type_toggle"][value="recurring"]')?.checked;
+          if (isRecurring) {
+            const select = document.getElementById('recurring-selling-plan-select');
+            const selectedPlanId = select ? select.value : null;
+            if (selectedPlanId) {
+                if (typeof config.body === 'string') {
+                    try {
+                        const bodyJson = JSON.parse(config.body);
+                        if (bodyJson.items && bodyJson.items.length > 0) {
+                            bodyJson.items[0].selling_plan = selectedPlanId;
+                            bodyJson.items[0].properties = bodyJson.items[0].properties || {};
+                            bodyJson.items[0].properties['_selling_plan_id'] = selectedPlanId;
+                        } else {
+                            bodyJson.selling_plan = selectedPlanId;
+                            bodyJson.properties = bodyJson.properties || {};
+                            bodyJson.properties['_selling_plan_id'] = selectedPlanId;
+                        }
+                        config.body = JSON.stringify(bodyJson);
+                    } catch(e) {}
+                } else if (config.body instanceof FormData) {
+                    config.body.set('selling_plan', selectedPlanId);
+                    config.body.set('properties[_selling_plan_id]', selectedPlanId);
+                }
+            }
+          }
+        }
+        return originalFetch.apply(this, arguments);
+      };
+    })();
+
+    function initializeRecurringDonationBlock() {
+      checkSubscriptionStatus();
+      suppressNativeSellingPlanChoices();
+      updateSellingPlanUi();
+      setInterval(updateHiddenSellingPlanInput, 1000);
+
+      // Galaxy branding check
+      var brandingEl = document.getElementById("rc-galaxy-branding-{{ block.id }}");
+      if (brandingEl) {
+        var brandingIntervalId;
+        function checkBranding() {
+          fetch("/apps/smart-donate/api/plan-status?shop={{ shop.permanent_domain }}&t=" + Date.now())
+            .then(function(r) { return r.json(); })
+            .then(function(d) {
+              if (d && d.showBranding) {
+                brandingEl.style.display = "";
+              } else {
+                brandingEl.style.display = "none";
+                if (brandingIntervalId) {
+                  clearInterval(brandingIntervalId);
+                }
+              }
+            })
+            .catch(function() { /* silently hide on error */ });
+        }
+        checkBranding();
+        brandingIntervalId = setInterval(checkBranding, 5000);
+      }
+    }
+
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", initializeRecurringDonationBlock, { once: true });
+    } else {
+      initializeRecurringDonationBlock();
+    }
+  </script>
+{% endif %}
+
+{% schema %}
+{
+  "name": "Recurring Donation Toggle",
+  "target": "section",
+  "settings": [
+    {
+      "type": "text",
+      "id": "heading",
+      "label": "Heading",
+      "default": "Donation Frequency"
+    }
+  ]
+}
+{% endschema %}

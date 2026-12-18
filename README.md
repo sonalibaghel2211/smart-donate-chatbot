@@ -1,180 +1,186 @@
-# Smart Donate AI Chatbot
+# Smart Donate
 
-This repository contains the chatbot source extracted from the Smart Donate
-Shopify app. It is an **integration module**, not a separately installable
-Shopify app. The existing Smart Donate app remains the host for Shopify admin
-authentication, its Prisma client, the embedded app shell, and the routes the
-assistant can open.
+Smart Donate is a Shopify app that enables merchants to seamlessly collect donations across their store. It allows customers to contribute to campaigns or causes directly from product pages, cart, or checkout, ensuring a smooth and integrated donation experience.
 
-No donation application source, Shopify credentials, or `.env` file belongs in
-this repository.
+---
 
-## Repository layout
+## Features
 
-```text
-src/
-  core/                         Reusable chatbot policy and provider helpers
-  ui/                           React Router UI component and CSS
-integrations/
-  shopify-smart-donate/
-    routes/                     Shopify API, support inbox, auth, and cleanup adapters
-    lifecycle-integration.md    Host app mount, deletion, and auth contracts
-prisma/
-  schema.prisma                 Chatbot-only Prisma models
-  migrations/                   Chatbot database changes, in order
-tests/
-  chatbot.test.mjs              AI policy and Gemini behavior tests
-  human-support.test.mjs        Handoff, privacy, isolation, auth, and SSE tests
-```
+### Donation Management
 
-### Reusable code
+- Automatically creates and syncs a Shopify donation product
+- Supports predefined donation amounts (e.g., $10, $25, $50)
+- Allows custom donation input
+- Enables recurring donations (weekly, monthly, yearly)
+- Supports multiple donation campaigns
 
-- `src/core/chatbot-actions.ts` defines the action-key allowlist. The page
-  labels and `/app/...` paths are Smart Donate-specific and must match the host.
-- `src/core/chatbot-knowledge.server.ts` contains the support prompt, public
-  help text, and private-detail/prompt-override filters. Update the product
-  facts when Smart Donate features or plans change.
-- `src/core/chatbot-gemini.server.ts` parses structured Gemini output and
-  retries transient errors using fallback models.
-- `src/core/chatbot-rate-limit.ts` defines separate per-shop rolling-hour limits for AI and human support.
-- `src/ui/ChatbotSupport.tsx` and `src/ui/chatbot.css` implement the chat
-  interface. The component expects the host to register `/api/chatbot`, pass
-  the authenticated shop identifier, and provide React Router navigation. It
-  supports AI and human messaging in one widget. Human messages stay in the
-  host's support inbox; no external chat provider is opened.
+---
 
-### Smart Donate host adapters
+### Receipts and Compliance
 
-Files under `integrations/shopify-smart-donate/routes/` use the host's
-`authenticate.admin(request)` and Prisma client. They are route adapters, not
-standalone handlers: when integrating them, bind their Shopify and database
-imports (`@smart-donate/host/*`) to the existing host modules. Do not copy or
-replace the host's `shopify.server.ts`, `db.server.ts`, app shell, or existing
-webhook handlers.
+- Sends automatic donation receipts after checkout
+- Allows re-sending receipts from the admin panel
+- Supports customizable email templates
+- Automatically tags customers as Donor or Recurring Donor
+- Tags orders as donation-related
 
-The exact host TypeScript/Vite aliases, route wrappers, app-shell mount,
-stylesheet inclusion, existing Shopify uninstall/shop-redaction hooks, and cron
-authorization contract are documented in
-[`integrations/shopify-smart-donate/lifecycle-integration.md`](./integrations/shopify-smart-donate/lifecycle-integration.md).
+---
 
-## Dependencies
+### Storefront Integration
 
-The host app supplies these runtime dependencies:
+- Adds donation widgets to product, cart, checkout, and home pages
+- Supports “In Honor / Memory Of” donation fields
+- Includes round-up donation functionality in cart
+- Displays campaign goal progress
+- Fully customizable using Online Store 2.0 App Blocks
 
-- React and React Router (`react`, `react-router`)
-- Shopify React Router authentication (`@shopify/shopify-app-react-router`)
-- Shopify Prisma session storage (`@shopify/shopify-app-session-storage-prisma`)
-- Prisma client and CLI (@prisma/client, prisma)
-- openid-client 6.x for optional server-side OIDC agent login
+---
 
-The Gemini REST API uses the server's native fetch; no Google SDK is required.
-Agent login uses openid-client on the server. Tests use Node's built-in runner
-and TypeScript to exercise policy and support route behavior.
+### Analytics and Dashboard
 
-The host app must use a supported Node version (20.19+ or 22.12+) and Prisma
-CLI/client versions compatible with the included schema and migrations. See
-[`package.json`](./package.json) for the module's peer and test dependencies.
+- Tracks total donations and revenue
+- Provides campaign-level performance insights
+- Displays average donation values
+- Offers detailed reporting
 
-## Environment
+---
 
-Set these values in the **host application's server environment**:
+### Backend and Operations
 
-| Variable | Required | Purpose |
-| --- | --- | --- |
-| `GEMINI_API_KEY` | Yes | Server-only Google AI Studio API key. Never expose it to browser code. |
-| `GEMINI_MODEL` | No | Primary model; defaults to `gemini-3.8-flash`. |
-| `DATABASE_URL` | Yes, for host Prisma | Existing MySQL database connection used by the host Prisma client. |
-| `CRON_SECRET` | Yes, for cleanup | Bearer secret checked by the host cron authorization helper. |
-| `SUPPORT_OIDC_ISSUER` | Yes, for agent login | OIDC issuer URL used for discovery. |
-| `SUPPORT_OIDC_CLIENT_ID` | Yes, for agent login | Confidential web-client ID. |
-| `SUPPORT_OIDC_CLIENT_SECRET` | Yes, for agent login | Server-only confidential web-client secret. |
-| `SUPPORT_OIDC_REDIRECT_URI` | Yes, for agent login | Exact HTTPS callback: `https://<app-domain>/api/support/auth/callback`. |
-| `SUPPORT_AGENT_EMAILS` | Yes, for agent login | Comma-separated allowlist; OIDC email must be verified. |
+- Supports tier-based pricing plans (Free, Pro, Enterprise)
+- Integrates Shopify webhooks for real-time updates
+- Handles subscriptions and order events
+- Designed for scalability and performance
 
-`SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, `SCOPES`, and `SHOPIFY_APP_URL` are
-host Shopify app configuration, not chatbot-owned credentials. The chatbot
-must use the host's existing authenticated Shopify session rather than
-introducing a second session store.
+---
 
-See [`.env.example`](./.env.example) for names only. Do not put real secrets in
-Git or copy the Smart Donate `.env` file into this repository.
+## How It Works
 
-## Database
+### Customer Flow
 
-The schema contains the four chatbot models plus support agents, agent sessions,
-OIDC login states, and per-agent conversation-read cursors. Conversations retain
-their authenticated Shopify shop key; agent inbox access is intentionally
-cross-store and restricted to approved agents. Messages cascade-delete with
-their conversation.
+1. Customer visits the store
+2. Donation widget is displayed
+3. Customer selects or enters a donation amount
+4. Donation is added to the cart
+5. Customer completes checkout
+6. Receipt is generated and sent automatically
 
-For the Smart Donate integration:
+### Merchant Flow
 
-1. Add the chatbot models from `prisma/schema.prisma` to the host's existing
-   Prisma schema; retain the host's `Session` and all donation models.
-2. Apply all four migration directories in timestamp order. The first two add
-   chatbot history and rolling rate limits; the next two add human support and
-   support-quality fields.
-3. Generate the Prisma client and deploy migrations using the host app's
-   existing Prisma workflow.
+1. Install the app
+2. Create donation campaigns
+3. Configure donation settings
+4. Add the widget using theme editor
+5. Monitor performance through the dashboard
 
-Do not replace the host schema with this chatbot-only schema.
+---
 
-## Request and privacy behavior
+## Tech Stack
 
-- The API authenticates every request with the host's Shopify admin session.
-  The session shop is the tenant key for history, persistence, and rate
-  limiting.
-- The widget discloses Gemini processing and retention. AI messages are checked
-  for common private details and prompt overrides before Gemini is called. Human
-  support messages bypass those Gemini-specific filters and are stored for agents.
-  Detection is a safeguard, not a guarantee.
-- Gemini receives the current question, the static Smart Donate help content,
-  and up to 12 recent messages when the history passes the safety checks.
-- Chat exchanges are stored for up to 30 days. The UI can clear the current
-  conversation. The host must schedule `GET /api/cron/chatbot-cleanup` at least
-  daily with `Authorization: Bearer <CRON_SECRET>`.
-- AI and human messages have separate per-shop rolling-hour limits (20 and 60
-  requests). The route returns explicit validation, provider, rate-limit, and
-  storage errors.
-- The assistant has no Shopify data tools or function calling. Its suggested
-  navigation actions are restricted to the allowlist.
-The human handoff keeps customers in the same widget and routes messages to the internal support inbox. Agents use the OIDC-protected /support dashboard. SSE plus periodic reconciliation keeps messages and statuses current.
+- Shopify Embedded App
+- Shopify Polaris (Admin Interface)
+- Theme App Extensions (App Blocks)
+- Shopify Subscriptions API
+- Webhooks for event handling
+- Backend (Node.js or equivalent scalable framework)
 
-The current model fallback order is the configured/default model, then
-`gemini-3.5-flash-lite`, then `gemini-3.6-flash` for HTTP 503 or transient
-request errors.
+---
 
-## Development and tests
+## Installation (Development)
 
-```sh
+```bash
+# Clone the repository
+git clone <repository-url>
+
+# Navigate to the project directory
+cd <project-folder>
+
+# Install dependencies
 npm install
-npm test
+
+# Run the development server
+npm run dev
 ```
 
-The suite covers sensitive-input and prompt-override detection, allowlisted
-navigation, rolling-window calculations, structured Gemini output parsing,
-provider fallback, human handoff, human-message privacy behavior, shop isolation,
-auth helpers, SSE event versions, and history cursors. Host-specific Shopify
-authentication and database integration still require verification in the host.
+## AI Support Assistant
 
-## Integration checklist
+The authenticated Smart Donate admin includes a floating assistant for AI help and internal human support. Customers stay in the same chat widget when they request an agent; conversations appear in the web support inbox at `/support`. No external chat platform is opened. Customer chat APIs are scoped to the authenticated Shopify shop. Approved support agents can access conversations across stores.
 
-Before enabling the assistant in a host:
+Configure these server-side environment variables to enable the Groq-powered assistant:
 
-1. Mount `ChatbotSupport` in the authenticated app shell and include
-   `chatbot.css`.
-2. Register the authenticated `/api/chatbot` loader/action and the protected
-   cleanup route.
-3. Pass the server-authenticated shop to the component; do not trust a
-   browser-supplied shop identifier for authorization.
-4. Merge the chatbot Prisma models and apply all four migrations in order.
-5. Add chatbot record deletion to the existing uninstall and shop-redaction
-   transactions without removing other host cleanup behavior.
-6. Configure `GEMINI_API_KEY`, review Google's data terms, and schedule the
-   cleanup endpoint with the host's cron secret.
-7. Register the OIDC callback with the identity provider and configure the
-   approved agent email allowlist.
-8. Register the human-support API routes and /support dashboard described in
-   the lifecycle integration guide.
-9. Verify Smart Donate page actions, in-widget handoff, privacy language, and
-   retention policy against the host.
+- `GROQ_API_KEY` — server-only Groq API key. Never expose it to browser code.
+- `GROQ_MODEL` — optional model ID; defaults to `openai/gpt-oss-120b`. The assistant retries once with that same configured model after a transient network timeout or HTTP 503.
+
+The API key is not included in this repository. Check the Groq project’s current model access, rate limits, billing, and data terms before enabling the assistant. The widget explains the 30-day chat retention and advises merchants not to submit private store, order, customer, or donor details; common emails, phone numbers, order/customer references, some names and street addresses, and store URLs are blocked server-side before a Groq request. Human-support messages go to the approved support team and are stored in the same conversation history. This detection is a safeguard, not a guarantee.
+
+How a question is answered:
+
+1. **Written answer, no AI.** The question is compared with the help library in `app/utils/chatbot-help.server.ts`. A clear match returns that answer, and how-to answers also open a guided tour (`app/utils/chatbot-guides.ts`).
+2. **AI with search results (RAG).** If articles are related but none is a clear match, only those articles (up to 5) go to the AI. If the AI fails or is at its limit, the closest topics are offered instead.
+3. **Not covered.** Anything else gets a short reply that points to human support. No AI is used.
+
+Matching runs on the server's CPU with a small embedding model (about 23 MB, downloaded once from Hugging Face to `app_data/chatbot-models` and loaded at server start). Its runtime needs glibc, so it does not load on Alpine images such as the current Dockerfile's. There, keyword search picks the articles and most questions use the AI.
+
+To improve answers, add real merchant phrasings or correct the text in `chatbot-help.server.ts`, then run `npm run eval:chatbot`. No training is involved.
+
+Set `CHATBOT_AI_PROVIDER` to choose the AI: `groq` (default), `ollama` (a local model, set with `OLLAMA_URL` and `OLLAMA_MODEL`), or `off`.
+
+In the `/support` inbox, agents get draft replies from the same library, without AI. While they type, the whole reply is checked and a corrected version is offered. This uses no AI, sends nothing to a server and has no limit: Harper finds misspelled words in the browser, and the word lists and rules in `app/utils/reply-fixes.ts` fix spelling, grammar, word order and punctuation. To improve it, add shorthand, common words or sentences to the lists there.
+
+When the AI answers from one article, it returns that article's key, and the server opens the article's guide. That is how misspelled questions still get a guided tour.
+
+**Report a problem**, in the chat and on the Help page, starts a human support chat that includes the page the merchant is on. It appears in the `/support` inbox.
+
+The assistant does not use function calling or access Shopify or external tools. When the AI is needed, it sends the current question, up to 6 recent AI messages from that chat, and the related help articles to Groq using OpenAI-compatible chat completions and strict JSON Schema output. The configured model supports this structured-output mode. Recent history is omitted if it contains detected private details or an obvious prompt override. Successful chat messages are stored per shop with a 30-day retention period; merchants can clear an AI chat in the UI. AI and human support each have a separate per-shop rolling-hour rate limit. Schedule the authenticated `GET /api/cron/chatbot-cleanup` endpoint at least daily to delete expired conversations, old rate-limit events, expired agent sessions, and expired OIDC login states. The cleanup endpoint requires the shared `CRON_SECRET` bearer token.
+
+### Human support agent configuration
+
+Set these server-side environment variables in each application environment:
+
+- `SUPPORT_OIDC_ISSUER` — the OIDC issuer URL used for discovery.
+- `SUPPORT_OIDC_CLIENT_ID` and `SUPPORT_OIDC_CLIENT_SECRET` — credentials for a confidential OIDC web client.
+- `SUPPORT_OIDC_REDIRECT_URI` — the exact public HTTPS callback URL: `https://<app-domain>/api/support/auth/callback`.
+- `SUPPORT_AGENT_EMAILS` — comma-separated, approved agent email addresses. Login requires an OIDC-verified email matching this allowlist.
+
+Register the exact value of `SUPPORT_OIDC_REDIRECT_URI` as an allowed callback/redirect URI in the OIDC provider. The login uses authorization code flow with PKCE, nonce, and a short-lived secure browser-bound state cookie. The support session cookie is also Secure and HttpOnly, so production must serve `/support` over HTTPS. The support inbox uses the existing Prisma database and Shopify application server; it does not require Redis or a separate messaging service.
+
+For a release containing human support, first back up the database and run `npx prisma migrate deploy` against the target `DATABASE_URL`. This applies the human-support and support-quality migrations, including the support tables, AI request lease fields, and separate rate-limit channel. Then deploy the application code and configure the environment variables above. Do not run a Shopify deployment command as part of this database setup. Confirm the daily cron job still calls `/api/cron/chatbot-cleanup` with `CRON_SECRET`.
+
+The current web inbox is available at `/support`. All allowlisted agents share this cross-store inbox; customer-facing conversation reads and writes are scoped to the authenticated Shopify shop. The Android app and push notifications are not implemented. Before building a native client, add a native OIDC authorization-code-with-PKCE flow and a documented short-lived bearer-token issuance, refresh, and revocation contract. Do not embed the web client secret in an Android app. Register and authorize FCM device tokens only when implementing that app.
+
+---
+
+## Scheduled Cron Requests
+
+- Send the shared `CRON_SECRET` in the `Authorization` header for every scheduled cron request. Do not put it in the URL. For example:
+
+  ```bash
+  curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://<app-domain>/api/cron/reminders
+  curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://<app-domain>/api/cron/payment-recovery
+  curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://<app-domain>/api/cron/billing
+  curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://<app-domain>/api/cron/refund-processing
+  curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://<app-domain>/api/cron/order-processing
+  curl -fsS -H "Authorization: Bearer $CRON_SECRET" https://<app-domain>/api/cron/chatbot-cleanup
+  ```
+
+- Bearer header authentication (`Authorization: Bearer <CRON_SECRET>`) is required on all scheduled cron requests; query-string secret parameters are rejected with HTTP 401.
+- The legacy-plan backfill endpoint uses the same header. Its dry run is `GET /api/cron/backfill-legacy`; to apply changes, use `POST /api/cron/backfill-legacy?dry=0` with the same header.
+- Missing or invalid credentials receive HTTP 401.
+
+## Database Migrations Note
+
+- Run `npx prisma migrate deploy` before deploying application code so required tables and columns exist.
+- Keep migration files and `_prisma_migrations` history intact. Do not remove or edit records for migrations that have already been applied.
+
+---
+
+## Usage
+
+- Install the app on a Shopify store
+- Create a donation campaign from the admin dashboard
+- Add the donation widget via Theme Editor
+- Start collecting donations
+
+---
+
+Developed by Galaxy Weblinks

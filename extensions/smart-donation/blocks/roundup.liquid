@@ -1,0 +1,1111 @@
+{% assign global_enabled = app.metafields.common.enabled.value %}
+{% assign donation_settings = shop.metafields.roundup_donation.settings.value %}
+{% assign donation_product = all_products[donation_settings.productHandle] %}
+{% assign show_on_empty_cart = app.metafields.common.show_on_empty_cart.value | default: false %}
+{% assign contribution_image_url = donation_settings.imageUrl %}
+{% if contribution_image_url == blank and donation_product.featured_image %}
+  {% assign contribution_image_url = donation_product.featured_image | image_url: width: 160 %}
+{% endif %}
+
+{% if donation_settings and donation_settings.enabled == true %}
+{% if cart.item_count > 0 or show_on_empty_cart %}
+<div id="roundup-container-{{ block.id }}" class="rd-premium-outer" style="display: {% if global_enabled == false %}none{% else %}block{% endif %};">
+  <div class="rd-premium-card">
+    <div class="rd-premium-header">
+      {% if contribution_image_url != blank and donation_settings.showImage %}
+        <div class="rd-image-stack">
+          <img 
+            src="{{ contribution_image_url | escape }}" 
+            alt="{{ donation_settings.campaignTitle | default: donation_product.title | escape }}"
+            class="rd-hero-image"
+            loading="lazy"
+            width="160"
+            height="160"
+          >
+          <div class="rd-image-overlay"></div>
+        </div>
+      {% endif %}
+      
+      <div class="rd-info-panel">
+        <h4 class="rd-title">{{ donation_settings.campaignTitle | default: donation_product.title | default: "Support Our Cause" }}</h4>
+        {% assign contribution_description = donation_settings.description | default: "Round up your order and donate {amount} to support our cause. Every small contribution makes a difference." %}
+        <div
+          class="rd-description"
+          id="rd-description-{{ block.id }}"
+          data-raw-description="{{ contribution_description | escape }}"
+        >{{ contribution_description }}</div>
+      </div>
+    </div>
+
+    <div class="rd-premium-divider"></div>
+
+    <div class="rd-action-zone">
+      <label class="rd-check-wrapper">
+        <div class="rd-custom-checkbox">
+          <input type="checkbox" id="donate-check">
+          <span class="rd-check-visual"></span>
+        </div>
+        <span id="donation-label" class="rd-label-text">Add a round-up donation</span>
+      </label>
+
+      <div id="rd-campaign-picker-{{ block.id }}" class="rd-campaign-picker" style="display:none;">
+        <label for="rd-campaign-select-{{ block.id }}">Choose the cause you want to support</label>
+        <p id="rd-campaign-status-{{ block.id }}" class="rd-campaign-status" role="status" style="display:none;"></p>
+        <select id="rd-campaign-select-{{ block.id }}" class="rd-campaign-select"></select>
+        <div id="rd-campaign-details-{{ block.id }}" class="rd-campaign-details"></div>
+      </div>
+
+      <div id="rd-cart-changed-warning" style="display: none; margin-top: 12px; padding: 10px 14px; background: #FFF3CD; border: 1px solid #FFEBAA; border-radius: 8px; font-size: 13px; color: #856404; font-family: sans-serif; line-height: 1.4;">
+        Your cart total has changed. The new round-up donation is <span id="rd-new-amount-text" style="font-weight: 600;"></span>. Please check the box again to confirm this donation.
+      </div>
+
+      {% if donation_settings.additionalDonationEnabled != false %}
+        <div id="extra-donation-wrapper" class="rd-extra-panel">
+          <p class="rd-extra-title" id="extra-donation-title">
+            {{ donation_settings.extraTitle | default: block.settings.extra_title }}
+          </p>
+          <div class="rd-input-composition" id="extra-donation-form">
+            <div class="rd-input-wrapper">
+              <span class="rd-currency-symbol">{{ shop.currency }}</span>
+              <input 
+                type="number"
+                id="extra-donation-input"
+                min="0.01"
+                step="0.01"
+                placeholder="{{ donation_settings.placeholderText | default: block.settings.extra_placeholder }}"
+                class="rd-fancy-input"
+              >
+            </div>
+            <button type="button" id="extra-donation-btn" class="rd-submit-btn">
+              {{ donation_settings.buttonText | default: block.settings.extra_button }}
+            </button>
+          </div>
+          <p id="rd-extra-locked-message" class="rd-extra-locked-message" style="display:none;">
+            Remove the round-up donation to enter a custom amount.
+          </p>
+          <div class="rd-thank-you-panel" id="extra-donation-thanks" style="display: none;">
+            <span class="rd-thank-you-text" id="extra-donation-thanks-text"></span>
+            <button id="extra-donation-remove-btn" class="rd-remove-btn" type="button">Remove</button>
+          </div>
+        </div>
+      {% endif %}
+    </div>
+    <!-- Galaxy Branding (conditionally shown for Basic plan) -->
+    <div id="rd-galaxy-branding-{{ block.id }}" class="rd-galaxy-branding" style="display:none;">
+      Powered by <a href="https://www.galaxyweblinks.com/" target="_blank" rel="noopener">Galaxy Weblinks Inc.</a>
+    </div>
+  </div>
+
+  <style>
+    .rd-galaxy-branding {
+      margin-top: 0;
+      padding: 12px 24px 16px;
+      text-align: center;
+      font-size: 11px;
+      color: #9ca3af;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+    .rd-galaxy-branding a {
+      color: #6C4A79;
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .rd-galaxy-branding a:hover {
+      text-decoration: underline;
+    }
+    .rd-premium-outer {
+      box-sizing: border-box;
+      width: 100%;
+      max-width: 1120px;
+      min-width: 0;
+      margin: 24px auto;
+      padding: 24px 0;
+      background: transparent;
+    }
+    .rd-premium-card {
+      box-sizing: border-box;
+      width: 100%;
+      min-width: 0;
+      background: #ffffff;
+      border: 1px solid #e7e2e9;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 1px 3px rgba(27, 22, 31, .04);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      transition: border-color 0.16s ease;
+    }
+    .rd-premium-card:hover {
+      border-color: #d8cddd;
+    }
+    .rd-premium-header {
+      display: flex;
+      padding: 24px;
+      gap: 20px;
+      align-items: center;
+    }
+    .rd-image-stack {
+      position: relative;
+      flex-shrink: 0;
+      width: 72px;
+      height: 72px;
+    }
+    .rd-hero-image {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: 8px;
+      box-shadow: none;
+    }
+    .rd-image-overlay {
+      position: absolute;
+      inset: 0;
+      border-radius: 14px;
+      border: 1px solid rgba(0,0,0,0.05);
+      pointer-events: none;
+    }
+    .rd-info-panel {
+      flex: 1;
+    }
+    .rd-title {
+      margin: 0 0 6px;
+      font-size: 18px;
+      font-weight: 700;
+      color: #1a1c1d;
+      letter-spacing: -0.02em;
+    }
+    .rd-description {
+      margin: 0;
+      color: #6d7175;
+      font-size: 16px;
+      line-height: 1.55;
+      overflow-wrap: anywhere;
+    }
+    .rd-premium-divider {
+      height: 1px;
+      background: #e7e2e9;
+      margin: 0 24px;
+    }
+    .rd-campaign-picker {
+      margin: 14px 0;
+      padding: 14px;
+      background: #faf9fb;
+      border: 1px solid #e7e2e9;
+      border-radius: 8px;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    }
+    .rd-campaign-picker label {
+      display: block;
+      margin-bottom: 6px;
+      color: #1a1c1d;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .rd-campaign-select {
+      width: 100%;
+      padding: 10px;
+      border: 1px solid #c9cccf;
+      border-radius: 6px;
+      background: #fff;
+      color: #1a1c1d;
+    }
+    .rd-campaign-select:disabled {
+      cursor: not-allowed;
+      opacity: .58;
+      background: #f1f2f3;
+      color: #6d7175;
+    }
+    .rd-campaign-details {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      margin-top: 10px;
+      color: #6d7175;
+      font-size: 15px;
+      line-height: 1.5;
+    }
+    .rd-campaign-details img {
+      width: 56px;
+      height: 56px;
+      flex: 0 0 56px;
+      object-fit: cover;
+      border-radius: 8px;
+    }
+    .rd-campaign-details strong {
+      display: block;
+      margin-bottom: 2px;
+      color: #1a1c1d;
+      font-size: 15px;
+    }
+    .rd-campaign-status {
+      margin: 0 0 8px;
+      color: #856404;
+      font-size: 12px;
+    }
+    .rd-action-zone {
+      padding: 24px;
+    }
+    .rd-check-wrapper {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      cursor: pointer;
+      padding: 12px 14px;
+      background: #faf9fb;
+      border: 1px solid #eeeaf0;
+      border-radius: 8px;
+      transition: background 0.2s ease;
+    }
+    .rd-check-wrapper:hover {
+      background: #f7f4f8;
+    }
+    .rd-custom-checkbox {
+      position: relative;
+      width: 22px;
+      height: 22px;
+    }
+    .rd-custom-checkbox input {
+      position: absolute;
+      opacity: 0;
+      cursor: pointer;
+      height: 0;
+      width: 0;
+    }
+    .rd-check-visual {
+      position: absolute;
+      top: 0;
+      left: 0;
+      height: 22px;
+      width: 22px;
+      background-color: #fff;
+      border: 2px solid #d1d5db;
+      border-radius: 4px;
+      transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    }
+    .rd-custom-checkbox:hover input ~ .rd-check-visual {
+      border-color: #9ca3af;
+    }
+    .rd-custom-checkbox input:checked ~ .rd-check-visual {
+      background-color: #0F766E;
+      border-color: #0F766E;
+    }
+    .rd-check-visual:after {
+      content: "";
+      position: absolute;
+      display: none;
+      left: 7px;
+      top: 2px;
+      width: 5px;
+      height: 11px;
+      border: solid white;
+      border-width: 0 2px 2px 0;
+      transform: rotate(45deg);
+    }
+    .rd-custom-checkbox input:checked ~ .rd-check-visual:after {
+      display: block;
+    }
+    .rd-label-text {
+      font-size: 15px;
+      font-weight: 600;
+      color: #1a1c1d;
+    }
+    .rd-extra-panel {
+      margin-top: 24px;
+      padding-top: 24px;
+      border-top: 1px solid #e7e2e9;
+    }
+    .rd-extra-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: #6d7175;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin: 0 0 12px;
+    }
+    .rd-input-composition {
+      display: flex;
+      gap: 12px;
+    }
+    .rd-input-wrapper {
+      position: relative;
+      flex: 1;
+    }
+    .rd-currency-symbol {
+      position: absolute;
+      left: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      font-size: 14px;
+      font-weight: 600;
+      color: #9ca3af;
+    }
+    .rd-fancy-input {
+      width: 100%;
+      padding: 12px 12px 12px 56px;
+      border: 1px solid #d1d5db;
+      border-radius: 7px;
+      font-size: 15px;
+      font-weight: 500;
+      background: #ffffff;
+      outline: none;
+      transition: all 0.2s ease;
+    }
+    .rd-fancy-input:focus {
+      border-color: #0F766E;
+      box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.12);
+    }
+    .rd-fancy-input:disabled,
+    .rd-submit-btn:disabled {
+      cursor: not-allowed;
+      opacity: .55;
+      background: #f1f2f3;
+      color: #6d7175;
+      box-shadow: none;
+    }
+    .rd-extra-locked-message {
+      margin: 8px 0 0;
+      color: #6d7175;
+      font-size: 12px;
+    }
+    .rd-submit-btn {
+      padding: 12px 24px;
+      background: #0F766E;
+      color: #ffffff;
+      border: none;
+      border-radius: 7px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 0.16s ease;
+      white-space: nowrap;
+    }
+    .rd-submit-btn:hover {
+      background: rgb(90, 61, 101);
+    }
+    .rd-submit-btn:active {
+      background: rgb(78, 52, 88);
+    }
+    .rd-thank-you-panel {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 18px;
+      background: #f4f2f4;
+      border: 1px solid #e5e2e6;
+      border-radius: 8px;
+      transition: all 0.3s ease;
+    }
+    .rd-thank-you-text {
+      font-size: 14px;
+      font-weight: 600;
+      color: #5d5362;
+    }
+    .rd-remove-btn {
+      padding: 8px 16px;
+      background: #fff;
+      color: #d82c0d;
+      border: 1.5px solid #ffdbd6;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      white-space: nowrap;
+    }
+    .rd-remove-btn:hover {
+      background: #faf8fb;
+      border-color: #d8cddd;
+      color: #51345c;
+    }
+    @media screen and (max-width: 480px) {
+      .rd-premium-outer { margin: 16px auto; padding: 12px 0; }
+      .rd-premium-card { border-radius: 12px; }
+      .rd-premium-header { padding: 16px; gap: 14px; }
+      .rd-premium-header {
+        flex-direction: row;
+        align-items: center;
+        text-align: left;
+      }
+      .rd-input-composition {
+        flex-direction: column;
+      }
+      .rd-submit-btn {
+        width: 100%;
+      }
+      .rd-thank-you-panel {
+        flex-direction: column;
+        text-align: center;
+        gap: 12px;
+      }
+      .rd-remove-btn {
+        width: 100%;
+      }
+    }
+  </style>
+</div>
+
+<script>
+(function () {
+  let VARIANTS = [];
+  {% for variant in donation_product.variants %}
+    VARIANTS.push({
+      price: {{ variant.price | divided_by: 100.0 }},
+      id: {{ variant.id }}
+    });
+  {% endfor %}
+
+  // Support all variants including cents/paisa
+  VARIANTS.sort((a, b) => b.price - a.price);
+  const ONE_RUPEE = VARIANTS.find(v => v.price === 1);
+
+  let settings = {};
+  try {
+    settings = {{ donation_settings | json }};
+  } catch (e) {}
+
+  let targetedCampaigns = [];
+  let selectedCampaignId = "";
+  let campaignRequest = null;
+  const campaignPicker = document.getElementById("rd-campaign-picker-{{ block.id }}");
+  const campaignSelect = document.getElementById("rd-campaign-select-{{ block.id }}");
+  const campaignDetails = document.getElementById("rd-campaign-details-{{ block.id }}");
+  const campaignStatus = document.getElementById("rd-campaign-status-{{ block.id }}");
+  async function refreshRoundUpBlock() {
+    const cart = await getCart();
+    document.dispatchEvent(new CustomEvent("cart:refresh", { detail: { cart } }));
+    document.dispatchEvent(new CustomEvent("cart:updated", { detail: { cart } }));
+    window.dispatchEvent(new CustomEvent("cart:updated", { detail: { cart } }));
+    await initDonation();
+  }
+
+  async function loadTargetedCampaigns() {
+    if (!campaignRequest) {
+      campaignRequest = fetch("/apps/smart-donate/api/campaigns", {
+        headers: { Accept: "application/json" }
+      }).then(async response => {
+        if (!response.ok) throw new Error(`Campaign request failed (${response.status})`);
+        const data = await response.json();
+        if (!data.success || !Array.isArray(data.campaigns)) {
+          throw new Error(data.error || "Campaign data was unavailable");
+        }
+        targetedCampaigns = data.campaigns;
+      }).catch(error => {
+        console.error("[RoundUp] Failed to load targeted campaigns:", error);
+        if (campaignPicker) campaignPicker.style.display = "block";
+        if (campaignSelect) campaignSelect.hidden = true;
+        const campaignLabel = campaignPicker && campaignPicker.querySelector("label");
+        if (campaignLabel) campaignLabel.hidden = true;
+        if (campaignStatus) {
+          campaignStatus.textContent = "Cause options could not be loaded. Your existing donation settings remain available.";
+          campaignStatus.style.display = "block";
+        }
+      });
+    }
+    await campaignRequest;
+  }
+
+  function showSelectedCampaign() {
+    if (!campaignDetails || !campaignSelect) return;
+    campaignDetails.replaceChildren();
+    const campaign = targetedCampaigns.find(item => item.id === campaignSelect.value);
+    if (!campaign) return;
+
+    if (campaign.imageUrl) {
+      const image = document.createElement("img");
+      image.src = campaign.imageUrl;
+      image.alt = campaign.name || "Campaign";
+      image.loading = "lazy";
+      campaignDetails.appendChild(image);
+    }
+    const copy = document.createElement("div");
+    const title = document.createElement("strong");
+    title.textContent = campaign.name || "Donation campaign";
+    copy.appendChild(title);
+    if (campaign.category) {
+      const category = document.createElement("span");
+      category.textContent = campaign.category;
+      copy.appendChild(category);
+    }
+    if (campaign.description) {
+      const description = document.createElement("div");
+      description.textContent = campaign.description;
+      copy.appendChild(description);
+    }
+    campaignDetails.appendChild(copy);
+  }
+
+  async function initializeCampaignPicker(cart) {
+    await loadTargetedCampaigns();
+    if (!campaignPicker || !campaignSelect || !targetedCampaigns.length) return;
+
+    const existingDonationItems = cart.items.filter(item =>
+      item.properties && ["roundup", "extra"].includes(String(item.properties.type || "").toLowerCase())
+    );
+    const existingCampaignId = existingDonationItems
+      .map(item => item.properties["Campaign ID"] || item.properties.campaign_id)
+      .find(Boolean);
+    const existingCampaign = targetedCampaigns.find(item => item.id === existingCampaignId);
+    if (existingCampaign) selectedCampaignId = existingCampaign.id;
+    if (!targetedCampaigns.some(item => item.id === selectedCampaignId)) {
+      selectedCampaignId = targetedCampaigns[0].id;
+    }
+
+    campaignSelect.replaceChildren();
+    targetedCampaigns.forEach(campaign => {
+      const option = document.createElement("option");
+      option.value = campaign.id;
+      option.textContent = campaign.name || "Donation campaign";
+      campaignSelect.appendChild(option);
+    });
+    campaignSelect.hidden = false;
+    const campaignLabel = campaignPicker.querySelector("label");
+    if (campaignLabel) campaignLabel.hidden = false;
+    campaignSelect.value = selectedCampaignId;
+    campaignSelect.disabled = existingDonationItems.length > 0;
+    campaignPicker.style.display = "block";
+    if (existingDonationItems.length > 0 && !existingCampaign) {
+      campaignStatus.textContent = "Remove this existing donation and add it again to assign a cause.";
+      campaignStatus.style.display = "block";
+    } else if (existingDonationItems.length > 0) {
+      campaignStatus.textContent = "Remove the current donation to choose a different cause.";
+      campaignStatus.style.display = "block";
+    } else {
+      campaignStatus.style.display = "none";
+    }
+    showSelectedCampaign();
+
+    if (!campaignSelect.dataset.listenerAttached) {
+      campaignSelect.addEventListener("change", function () {
+        selectedCampaignId = campaignSelect.value;
+        showSelectedCampaign();
+      });
+      campaignSelect.dataset.listenerAttached = "true";
+    }
+  }
+
+  let isUpdatingCart = false;
+  let isDonationActionPending = false;
+
+  function setDonationControlsBusy(busy) {
+    const checkbox = document.getElementById("donate-check");
+    const input = document.getElementById("extra-donation-input");
+    const button = document.getElementById("extra-donation-btn");
+    const removeButton = document.getElementById("extra-donation-remove-btn");
+    if (checkbox && busy) checkbox.disabled = true;
+    if (input && busy) input.disabled = true;
+    if (button && busy) button.disabled = true;
+    if (removeButton && busy) removeButton.disabled = true;
+  }
+
+  function storefrontUrl(path) {
+    const root = window.Shopify?.routes?.root || "/";
+    return root.replace(/\/?$/, "/") + path.replace(/^\/+/, "");
+  }
+
+  async function getCart() {
+    const response = await fetch(storefrontUrl("cart.js"));
+    if (!response.ok) throw new Error(`Could not read cart (${response.status})`);
+    return response.json();
+  }
+
+  function cartSectionTargets() {
+    const targets = [];
+    const seenElements = new Set();
+    const selectors = [
+      ["cart-items", "items"],
+      ["#main-cart-items", "items"],
+      ["#main-cart-footer", "footer"],
+      ["cart-drawer", "drawer"],
+      ["#cart-icon-bubble", "bubble"]
+    ];
+    for (const [selector, type] of selectors) {
+      const element = document.querySelector(selector);
+      if (!element || seenElements.has(element)) continue;
+      seenElements.add(element);
+      const section = element.closest('[id^="shopify-section-"]');
+      const sectionId = section?.id.replace(/^shopify-section-/, "") || "";
+      if (sectionId) targets.push({ sectionId, selector, type });
+    }
+    return targets;
+  }
+
+  function updateCartPresentation(result, targets) {
+    const sections = result?.sections || {};
+    const drawer = document.querySelector("cart-drawer");
+    if (drawer && typeof drawer.renderContents === "function" &&
+      targets.some(target => target.type === "drawer" && sections[target.sectionId])) {
+      try { drawer.renderContents(result); }
+      catch (error) { console.warn("[RoundUp] Cart drawer could not be refreshed.", error); }
+    }
+
+    for (const target of targets) {
+      const sectionHtml = sections[target.sectionId];
+      const current = document.querySelector(target.selector);
+      if (!sectionHtml || !current) continue;
+      const parsed = new DOMParser().parseFromString(sectionHtml, "text/html");
+      const next = parsed.querySelector(target.selector);
+      if (!next) continue;
+
+      const roundUpBlock = document.getElementById("roundup-container-{{ block.id }}");
+      if (target.type === "bubble") {
+        current.replaceWith(next);
+      } else if (target.type === "drawer") {
+        if (typeof current.renderContents !== "function") current.innerHTML = next.innerHTML;
+      } else if (target.type === "items") {
+        if (roundUpBlock && current.contains(roundUpBlock)) {
+          const lineItemsSelector = ".cart-items tbody, #CartItems, .cart-items";
+          const oldItems = current.querySelector(lineItemsSelector);
+          const newItems = next.querySelector(lineItemsSelector);
+          if (oldItems && newItems) oldItems.replaceWith(newItems);
+        } else {
+          current.innerHTML = next.innerHTML;
+        }
+      } else if (target.type === "footer") {
+        if (roundUpBlock && current.contains(roundUpBlock)) {
+          [".totals", ".cart__ctas", ".cart__warnings", ".cart__dynamic-checkout-buttons"].forEach(innerSelector => {
+            const oldPart = current.querySelector(innerSelector);
+            const newPart = next.querySelector(innerSelector);
+            if (oldPart && newPart && !oldPart.contains(roundUpBlock)) oldPart.replaceWith(newPart);
+          });
+        } else {
+          current.innerHTML = next.innerHTML;
+        }
+      }
+    }
+  }
+
+  async function addCartItems(items) {
+    const targets = cartSectionTargets();
+    const response = await fetch(storefrontUrl("cart/add.js"), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "XMLHttpRequest"
+      },
+      body: JSON.stringify({
+        items,
+        sections: [...new Set(targets.map(target => target.sectionId))],
+        sections_url: window.location.pathname
+      })
+    });
+    if (!response.ok) {
+      console.error("[RoundUp] Could not add donation items.", await response.text());
+      return false;
+    }
+
+    const result = await response.json();
+    updateCartPresentation(result, targets);
+    return true;
+  }
+
+  function getDonationAmount(totalPriceCents, mode, customAmount) {
+    const total = totalPriceCents / 100.0;
+    if (mode === "custom") return parseFloat(customAmount || 1);
+    
+    let rounded = total;
+    if (mode === "nearest1") rounded = Math.ceil(total);
+    else if (mode === "nearest5") rounded = Math.ceil(total / 5) * 5;
+    else if (mode === "nearest10") rounded = Math.ceil(total / 10) * 10;
+    
+    let diff = +(rounded - total).toFixed(2);
+    // If already at a round number, offer a full unit donation
+    if (diff <= 0) {
+      if (mode === "nearest1") diff = 1;
+      else if (mode === "nearest5") diff = 5;
+      else if (mode === "nearest10") diff = 10;
+    }
+    return diff;
+  }
+
+  async function removeType(type) {
+    const cart = await getCart();
+    const items = cart.items.filter(i =>
+      i.properties && i.properties.type === type
+    );
+    for (let item of items) {
+      const targets = cartSectionTargets();
+      const response = await fetch(storefrontUrl("cart/change.js"), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest'
+        },
+        body: JSON.stringify({
+          id: item.key,
+          quantity: 0,
+          sections: [...new Set(targets.map(target => target.sectionId))],
+          sections_url: window.location.pathname
+        })
+      });
+      if (response.ok) updateCartPresentation(await response.json(), targets);
+    }
+  }
+
+  function breakAmount(amount, type) {
+    let remainingCents = Math.round(amount * 100);
+    let items = [];
+    const sortedVariants = [...VARIANTS].sort((a, b) => b.price - a.price);
+    
+    for (let v of sortedVariants) {
+      const vPriceCents = Math.round(v.price * 100);
+      if (vPriceCents <= 0) continue;
+      
+      let qty = Math.floor(remainingCents / vPriceCents);
+      if (qty > 0) {
+        const properties = { type: type };
+        const campaign = targetedCampaigns.find(item => item.id === selectedCampaignId);
+        if (campaign) {
+          properties["Campaign ID"] = campaign.id;
+          properties["Donation Campaign"] = campaign.name;
+        }
+        items.push({
+          id: v.id,
+          quantity: qty,
+          properties: properties
+        });
+        remainingCents -= qty * vPriceCents;
+      }
+    }
+    return items;
+  }
+
+  function replaceAmount(text, amountStr) {
+    if (!text) return "";
+    return text
+      .replace(/{amount}/g, amountStr)
+      .replace(/\(amount\)/g, amountStr)
+      .replace(/\[amount\]/g, amountStr);
+  }
+
+  async function initDonation() {
+    if (isUpdatingCart) return;
+
+    const checkbox = document.getElementById("donate-check");
+    const label = document.getElementById("donation-label");
+    const input = document.getElementById("extra-donation-input");
+    const btn = document.getElementById("extra-donation-btn");
+    const wrapper = document.getElementById("extra-donation-wrapper");
+
+    const extraTitle = document.getElementById("extra-donation-title");
+    const extraForm = document.getElementById("extra-donation-form");
+    const extraThanks = document.getElementById("extra-donation-thanks");
+    const extraThanksText = document.getElementById("extra-donation-thanks-text");
+    const extraRemoveBtn = document.getElementById("extra-donation-remove-btn");
+    const extraLockedMessage = document.getElementById("rd-extra-locked-message");
+
+    if (!checkbox) return;
+
+    const cart = await getCart();
+    await initializeCampaignPicker(cart);
+    if (isUpdatingCart) return;
+    const mode = settings?.rounding || "nearest1";
+    const customAmount = settings?.customAmount || settings?.price || 0;
+
+    const currencyIso = {{ shop.currency | json }};
+    const locale = {{ localization.language.iso_code | default: request.locale.iso_code | json }};
+    const formatter = new Intl.NumberFormat(locale, { style: 'currency', currency: currencyIso });
+
+    const existingItems = cart.items.filter(i =>
+      i.properties && i.properties.type === "roundup"
+    );
+    const activeRoundupAmountCents = existingItems.reduce((sum, i) => sum + i.line_price, 0);
+    const activeRoundupAmount = activeRoundupAmountCents / 100.0;
+
+    const existingExtraItems = cart.items.filter(i =>
+      i.properties && i.properties.type === "extra"
+    );
+    const activeExtraAmountCents = existingExtraItems.reduce((sum, i) => sum + i.line_price, 0);
+    const activeExtraAmount = activeExtraAmountCents / 100.0;
+
+    // Auto-remove roundup if custom/extra donation is active to avoid donating twice
+    if (activeExtraAmount > 0 && activeRoundupAmount > 0) {
+      isDonationActionPending = true;
+      isUpdatingCart = true;
+      setDonationControlsBusy(true);
+      try {
+        await removeType("roundup");
+      } finally {
+        isUpdatingCart = false;
+        isDonationActionPending = false;
+      }
+      await refreshRoundUpBlock();
+      return;
+    }
+
+    // Toggle layout dynamically based on active custom/extra donation
+    const checkWrapper = checkbox.closest(".rd-check-wrapper");
+    if (activeExtraAmount > 0) {
+      checkbox.disabled = true;
+      if (checkWrapper) checkWrapper.style.display = "none";
+      if (extraTitle) extraTitle.style.display = "none";
+      if (extraForm) extraForm.style.display = "none";
+      if (extraLockedMessage) extraLockedMessage.style.display = "none";
+      if (input) input.disabled = true;
+      if (btn) btn.disabled = true;
+      if (extraThanks) {
+        extraThanks.style.display = "flex";
+        if (extraThanksText) {
+          extraThanksText.innerText = `Thank you for your donation of ${formatter.format(activeExtraAmount)}!`;
+        }
+      }
+    } else {
+      checkbox.disabled = false;
+      if (checkWrapper) checkWrapper.style.display = "flex";
+      if (extraTitle) extraTitle.style.display = "";
+      if (extraForm) extraForm.style.display = "flex";
+      if (extraThanks) extraThanks.style.display = "none";
+      const roundUpIsActive = activeRoundupAmount > 0;
+      if (input) input.disabled = roundUpIsActive;
+      if (btn) btn.disabled = roundUpIsActive;
+      if (extraLockedMessage) extraLockedMessage.style.display = roundUpIsActive ? "block" : "none";
+    }
+
+    const baseTotalCents = cart.total_price - activeRoundupAmountCents;
+    let correctRoundupAmount = 0;
+    if (baseTotalCents > 0) {
+      correctRoundupAmount = getDonationAmount(baseTotalCents, mode, customAmount);
+      if (correctRoundupAmount <= 0) correctRoundupAmount = 1;
+    }
+
+    const displayedContribution = activeExtraAmount > 0
+      ? activeExtraAmount
+      : activeRoundupAmount > 0
+        ? activeRoundupAmount
+        : correctRoundupAmount > 0 ? correctRoundupAmount : 1;
+    const description = document.getElementById("rd-description-{{ block.id }}");
+    if (description) {
+      const rawDescription = description.getAttribute("data-raw-description") || "";
+      description.innerHTML = replaceAmount(rawDescription, formatter.format(displayedContribution));
+    }
+
+    const activeRoundupCents = Math.round(activeRoundupAmount * 100);
+    const correctRoundupCents = Math.round(correctRoundupAmount * 100);
+
+    // Update checkbox, label, and warning banner dynamically
+    const warningDiv = document.getElementById("rd-cart-changed-warning");
+    const newAmountText = document.getElementById("rd-new-amount-text");
+
+    if (activeRoundupAmount > 0) {
+      checkbox.checked = true;
+      label.innerText = `Thank you for your donation of ${formatter.format(activeRoundupAmount)}!`;
+      if (warningDiv) warningDiv.style.display = "none";
+      sessionStorage.removeItem("rd_reconfirm_required");
+    } else {
+      checkbox.checked = false;
+      const labelPattern = settings?.checkboxLabel;
+      if (labelPattern) {
+        label.innerText = replaceAmount(labelPattern, formatter.format(correctRoundupAmount > 0 ? correctRoundupAmount : 1));
+      } else {
+        label.innerText = `Donate ${formatter.format(correctRoundupAmount > 0 ? correctRoundupAmount : 1)} and make an impact`;
+      }
+      
+      if (sessionStorage.getItem("rd_reconfirm_required") === "true") {
+        if (warningDiv) warningDiv.style.display = "block";
+        if (newAmountText) newAmountText.innerText = formatter.format(correctRoundupAmount > 0 ? correctRoundupAmount : 1);
+      } else {
+        if (warningDiv) warningDiv.style.display = "none";
+      }
+    }
+
+    // If cart total changed while user had accepted a roundup donation, remove the old donation and ask for re-confirmation
+    if (activeRoundupAmount > 0 && correctRoundupCents !== activeRoundupCents) {
+      isUpdatingCart = true;
+      await removeType("roundup");
+      isUpdatingCart = false;
+      sessionStorage.setItem("rd_reconfirm_required", "true");
+      await refreshRoundUpBlock();
+      return;
+    }
+
+    if (!checkbox.dataset.listenerAttached) {
+      checkbox.addEventListener("change", async function () {
+        if (isUpdatingCart || isDonationActionPending) return;
+        isDonationActionPending = true;
+        isUpdatingCart = true;
+        setDonationControlsBusy(true);
+        
+        sessionStorage.removeItem("rd_reconfirm_required");
+        const warningDiv = document.getElementById("rd-cart-changed-warning");
+        if (warningDiv) warningDiv.style.display = "none";
+
+        try {
+          if (this.checked) {
+            const currentCart = await getCart();
+            const currentActiveItems = currentCart.items.filter(i =>
+              i.properties && i.properties.type === "roundup"
+            );
+            const currentActiveCents = currentActiveItems.reduce((sum, i) => sum + i.line_price, 0);
+            const currentBaseCents = currentCart.total_price - currentActiveCents;
+
+            let freshAmount = 0;
+            if (currentBaseCents > 0) {
+              freshAmount = getDonationAmount(currentBaseCents, mode, customAmount);
+              if (freshAmount <= 0) freshAmount = 1;
+            }
+
+            await removeType("roundup");
+            await removeType("extra");
+            if (freshAmount > 0) {
+              const items = breakAmount(freshAmount, "roundup");
+              if (items.length === 0) {
+                console.error("[RoundUp] No variants found.");
+                this.checked = false;
+                return;
+              }
+              const added = await addCartItems(items);
+              if (!added) this.checked = false;
+            }
+          } else {
+            await removeType("roundup");
+          }
+        } catch (error) {
+          console.error("[RoundUp] Could not update round-up donation:", error);
+          this.checked = false;
+        } finally {
+          isUpdatingCart = false;
+          isDonationActionPending = false;
+          await refreshRoundUpBlock();
+        }
+      });
+      checkbox.dataset.listenerAttached = "true";
+    }
+
+    if (btn && !btn.dataset.listenerAttached) {
+      btn.addEventListener("click", async function (e) {
+        if (e) e.preventDefault();
+        if (isUpdatingCart || isDonationActionPending) return;
+        const rawValue = Number(input.value);
+        const value = Math.round(rawValue * 100) / 100;
+        if (!Number.isFinite(rawValue) || !value || value <= 0 || Math.abs(rawValue * 100 - Math.round(rawValue * 100)) > 0.0001) {
+          alert("Enter valid amount");
+          return;
+        }
+        isUpdatingCart = true;
+        isDonationActionPending = true;
+        setDonationControlsBusy(true);
+        sessionStorage.removeItem("rd_reconfirm_required");
+        try {
+          await removeType("extra");
+          await removeType("roundup");
+          const items = breakAmount(value, "extra");
+          await addCartItems(items);
+        } catch (error) {
+          console.error("[RoundUp] Could not add custom donation:", error);
+        } finally {
+          isUpdatingCart = false;
+          isDonationActionPending = false;
+          await refreshRoundUpBlock();
+        }
+      });
+      btn.dataset.listenerAttached = "true";
+    }
+
+    if (extraRemoveBtn && !extraRemoveBtn.dataset.listenerAttached) {
+      extraRemoveBtn.addEventListener("click", async function () {
+        if (isUpdatingCart || isDonationActionPending) return;
+        isDonationActionPending = true;
+        isUpdatingCart = true;
+        setDonationControlsBusy(true);
+        sessionStorage.removeItem("rd_reconfirm_required");
+        try {
+          await removeType("extra");
+        } catch (error) {
+          console.error("[RoundUp] Could not remove custom donation:", error);
+        } finally {
+          isUpdatingCart = false;
+          isDonationActionPending = false;
+          await refreshRoundUpBlock();
+        }
+      });
+      extraRemoveBtn.dataset.listenerAttached = "true";
+    }
+  }
+
+  // Intercept Fetch
+  const originalFetch = window.fetch;
+  window.fetch = async function(...args) {
+    const response = await originalFetch(...args);
+    const url = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url);
+    if (url && (url.includes('/cart/change') || url.includes('/cart/add') || url.includes('/cart/update') || url.includes('/cart/clear'))) {
+      if (!isUpdatingCart) {
+        // Only run if not triggered by our own updates, which have headers['X-Requested-With'] === 'XMLHttpRequest'
+        const options = args[1];
+        if (!options || !options.headers || options.headers['X-Requested-With'] !== 'XMLHttpRequest') {
+          setTimeout(initDonation, 500);
+        }
+      }
+    }
+    return response;
+  };
+
+  // Intercept XHR
+  const originalXHR = window.XMLHttpRequest.prototype.open;
+  window.XMLHttpRequest.prototype.open = function(method, url) {
+    this.addEventListener('load', function() {
+      if (url && (url.includes('/cart/change') || url.includes('/cart/add') || url.includes('/cart/update') || url.includes('/cart/clear'))) {
+        if (!isUpdatingCart) {
+          setTimeout(initDonation, 500);
+        }
+      }
+    });
+    return originalXHR.apply(this, arguments);
+  };
+
+  document.addEventListener("DOMContentLoaded", initDonation);
+  document.addEventListener("shopify:section:load", initDonation);
+
+  // Galaxy branding check
+  (function checkBranding() {
+    var brandingEl = document.getElementById("rd-galaxy-branding-{{ block.id }}");
+    if (!brandingEl) return;
+    var brandingIntervalId;
+    function runCheck() {
+      fetch("/apps/smart-donate/api/plan-status?shop={{ shop.permanent_domain }}&t=" + Date.now())
+        .then(function(r) { return r.json(); })
+        .then(function(d) {
+          if (d && d.showBranding) {
+            brandingEl.style.display = "";
+          } else {
+            brandingEl.style.display = "none";
+            if (brandingIntervalId) {
+              clearInterval(brandingIntervalId);
+            }
+          }
+        })
+        .catch(function() { /* silently hide on error */ });
+    }
+    runCheck();
+    brandingIntervalId = setInterval(runCheck, 5000);
+  })();
+})();
+</script>
+
+{% endif %}
+{% endif %}
+
+{% schema %}
+{
+  "name": "Round Up Donation",
+  "target": "section",
+  "settings": [
+    {
+      "type": "text",
+      "id": "extra_title",
+      "label": "Extra Donation Title",
+      "default": "Add an extra donation"
+    },
+    {
+      "type": "text",
+      "id": "extra_placeholder",
+      "label": "Placeholder",
+      "default": "Enter amount"
+    },
+    {
+      "type": "text",
+      "id": "extra_button",
+      "label": "Button Text",
+      "default": "Donate"
+    }
+  ]
+}
+{% endschema %}

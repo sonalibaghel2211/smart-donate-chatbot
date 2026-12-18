@@ -1,0 +1,7 @@
+api_version = "2026-10"
+
+[[extensions]]
+name = "smart-donation"
+handle = "smart-donation"
+uid = "f5f2c32d-ec0d-3d8e-d365-f11438c8f7a790379e7f"
+type = "theme"

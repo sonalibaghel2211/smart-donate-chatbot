@@ -1,0 +1,37 @@
+Deployment on smart-donate.galaxyweblinks.com:
+  script:
+  - git config --global user.email "techteam@galaxyweblinks.in"
+  - git config --global user.name "techteam"
+  - sshpass -p "$pass" rsync -avhPW -e 'ssh -p22 -o StrictHostKeyChecking=no' --exclude='.git/' . $user@65.0.187.150:/home/smart-donate/public_html/
+  # `npm ci` must be chained with `&&`: with `;` a failed install (e.g. a
+  # package-lock.json out of sync with package.json) was ignored and typecheck
+  # ran against stale node_modules, burying the real error under TS noise.
+  # Generate the Prisma client explicitly, BEFORE typecheck/build. It used to
+  # rely on @prisma/client's postinstall hook, which silently no-ops in some npm
+  # configurations and leaves a client that does not know the newest schema
+  # fields — typecheck then fails on every new column.
+  - sshpass -p "$pass" ssh  $user@65.0.187.150 "cd /home/smart-donate/public_html && pm2 kill; npm ci && npx prisma generate && npm run typecheck && npm run lint && npm run build"
+  # Print the migration state before deploying. `migrate deploy` aborts WITHOUT
+  # applying anything if the recorded history has drifted (a migration edited
+  # after it was applied, or one deleted after it was applied), so this makes a
+  # skipped migration visible in the job log instead of silently shipping code
+  # that expects columns the database does not have.
+  # `|| true` because `migrate status` exits non-zero whenever anything is
+  # pending or drifted — this step is purely informational and must never be
+  # what fails the deploy.
+  - sshpass -p "$pass" ssh  $user@65.0.187.150 "cd /home/smart-donate/public_html;npx prisma migrate status || true"
+  - sshpass -p "$pass" ssh  $user@65.0.187.150 "cd /home/smart-donate/public_html;npx prisma migrate deploy"
+  - sshpass -p "$pass" ssh  $user@65.0.187.150 'cd /home/smart-donate/public_html;pm2 start "PORT=4078 NODE_ENV=production npm run start" --name smart-donate'
+  - echo "Pushed to smart-donate.galaxyweblinks.com:"
+  # pm2 was killed at the start of this job and is only restarted on the happy
+  # path, so any earlier failure (a failing `migrate deploy` in particular) used
+  # to leave the site down. This always runs, even when the job fails, and is a
+  # no-op when pm2 is already serving. The job still goes red so a failed
+  # migration is not mistaken for a clean deploy.
+  after_script:
+  - sshpass -p "$pass" ssh $user@65.0.187.150 'cd /home/smart-donate/public_html; pm2 describe smart-donate > /dev/null 2>&1 || pm2 start "PORT=4078 NODE_ENV=production npm run start" --name smart-donate'
+  tags:
+  - GWL-DEV-GitlabRunner-Server
+  when: always
+  only:
+  - main

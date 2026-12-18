@@ -41,11 +41,16 @@ function randomToken() {
 }
 
 export function getOidcConfiguration() {
-  oidcConfiguration ??= oidc.discovery(
-    new URL(requiredEnvironment("SUPPORT_OIDC_ISSUER")),
-    requiredEnvironment("SUPPORT_OIDC_CLIENT_ID"),
-    requiredEnvironment("SUPPORT_OIDC_CLIENT_SECRET"),
-  );
+  oidcConfiguration ??= oidc
+    .discovery(
+      new URL(requiredEnvironment("SUPPORT_OIDC_ISSUER")),
+      requiredEnvironment("SUPPORT_OIDC_CLIENT_ID"),
+      requiredEnvironment("SUPPORT_OIDC_CLIENT_SECRET"),
+    )
+    .catch((error) => {
+      oidcConfiguration = undefined;
+      throw error;
+    });
   return oidcConfiguration;
 }
 
@@ -122,7 +127,10 @@ export async function finishSupportLogin(request: Request) {
   if (consumed.count !== 1) return null;
 
   const config = await getOidcConfiguration();
-  const tokens = await oidc.authorizationCodeGrant(config, new URL(request.url), {
+  // Preserve the configured HTTPS redirect_uri origin behind reverse proxies.
+  const callbackUrl = new URL(requiredEnvironment("SUPPORT_OIDC_REDIRECT_URI"));
+  callbackUrl.search = new URL(request.url).search;
+  const tokens = await oidc.authorizationCodeGrant(config, callbackUrl, {
     pkceCodeVerifier: storedState.pkceVerifier,
     expectedState: state,
     expectedNonce: storedState.nonce,

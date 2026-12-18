@@ -9,7 +9,7 @@ export function mobileAgentClaims(claims: JWTPayload, nonce: string, audiences: 
     !tokenAudiences?.some((audience) => audiences.includes(audience)) ||
     ((tokenAudiences.length > 1 || claims.azp !== undefined) &&
       (typeof claims.azp !== "string" || !tokenAudiences.includes(claims.azp) || !audiences.includes(claims.azp))) ||
-    typeof claims.iat !== "number" || claims.iat > now || now - claims.iat > MOBILE_ID_TOKEN_MAX_AGE_SECONDS ||
+    typeof claims.iat !== "number" || claims.iat > now + 60 || now - claims.iat > MOBILE_ID_TOKEN_MAX_AGE_SECONDS ||
     typeof claims.exp !== "number" || claims.exp <= now || claims.nonce !== nonce ||
     typeof claims.sub !== "string" || !claims.sub || claims.sub.length > 191 ||
     claims.email_verified !== true || typeof claims.email !== "string"

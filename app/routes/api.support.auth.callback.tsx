@@ -30,8 +30,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       status: 302,
       headers,
     });
-  } catch {
-    console.error("[support.auth.callback] OIDC validation failed.");
+  } catch (error) {
+    const detail = error instanceof Error ? `${error.name}: ${error.message}` : "Unknown error";
+    console.error("[support.auth.callback] OIDC validation failed:", detail);
     const headers = new Headers({
       Location: "/support?error=authentication_failed",
       "Cache-Control": "no-store",

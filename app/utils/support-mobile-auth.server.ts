@@ -53,15 +53,20 @@ export async function exchangeMobileIdToken(idToken: string, nonce: string) {
     jwks ??= createRemoteJWKSet(new URL(jwksUri));
     ({ payload: claims } = await jwtVerify(idToken, jwks, {
       issuer, audience: audiences, requiredClaims: ["exp", "iat", "sub", "nonce"],
-      maxTokenAge: MOBILE_ID_TOKEN_MAX_AGE_SECONDS,
+      maxTokenAge: MOBILE_ID_TOKEN_MAX_AGE_SECONDS, clockTolerance: 60,
     }));
-  } catch {
+  } catch (error) {
+    const detail = error instanceof Error ? `${error.name}: ${error.message}` : "Unknown error";
+    console.error("[support-mobile-auth] ID token verification failed:", detail);
     return null;
   }
 
   const now = new Date();
   const identity = mobileAgentClaims(claims, nonce, audiences, mobileAllowlist(), Math.floor(now.getTime() / 1000));
-  if (!identity) return null;
+  if (!identity) {
+    console.error("[support-mobile-auth] ID token claims rejected.");
+    return null;
+  }
 
   // Store a single redemption per signed login nonce beyond its exchange window.
   const redemptionId = hash(JSON.stringify([issuer, identity.oidcSubject, nonce]));

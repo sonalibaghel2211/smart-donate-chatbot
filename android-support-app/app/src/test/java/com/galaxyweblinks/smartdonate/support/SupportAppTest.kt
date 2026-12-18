@@ -10,8 +10,11 @@ import com.galaxyweblinks.smartdonate.support.data.api.Status
 import com.galaxyweblinks.smartdonate.support.data.auth.AuthInterceptor
 import com.galaxyweblinks.smartdonate.support.data.auth.AuthRepository
 import com.galaxyweblinks.smartdonate.support.data.auth.AuthState
+import com.galaxyweblinks.smartdonate.support.data.auth.SignInFailure
+import com.galaxyweblinks.smartdonate.support.data.auth.SignInStep
 import com.galaxyweblinks.smartdonate.support.data.auth.SupportAuthenticator
 import com.galaxyweblinks.smartdonate.support.data.auth.TokenStore
+import com.galaxyweblinks.smartdonate.support.data.auth.signInError
 import com.galaxyweblinks.smartdonate.support.navigation.NotificationViewModel
 import com.galaxyweblinks.smartdonate.support.push.NotificationIntents
 import com.galaxyweblinks.smartdonate.support.push.PendingPushRegistration
@@ -33,6 +36,7 @@ import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -40,12 +44,31 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.*
 import org.junit.Test
 import retrofit2.Retrofit
+import retrofit2.HttpException
+import retrofit2.Response
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
 class SupportAppTest {
     private val agent = Agent("mine", "Support Agent", "agent@example.test")
     private val date = "2026-12-18T10:00:00.000Z"
     private val conversationId = "b652368f-98db-45c3-8f74-127c887fb366"
+
+    @Test fun signInErrorsIdentifyTheFailedStepWithoutDisplayingDetails() {
+        val backendError = HttpException(Response.error<Unit>(500, "private server details".toResponseBody()))
+        assertEquals(
+            "The support server ran into a problem completing sign-in (HTTP 500).",
+            signInError(backendError, SignInStep.SupportServer),
+        )
+        assertEquals(
+            SignInStep.Token.message,
+            signInError(SignInFailure(SignInStep.Token, IllegalStateException("private provider details")), SignInStep.Callback),
+        )
+        assertEquals(
+            SignInStep.SecureStorage.message,
+            signInError(SignInFailure(SignInStep.SecureStorage, IllegalStateException("private device details")),
+                SignInStep.SupportServer),
+        )
+    }
 
     @Test fun parallelUnauthorizedRequestsShareOneRefresh() = runBlocking {
         MockWebServer().use { server ->

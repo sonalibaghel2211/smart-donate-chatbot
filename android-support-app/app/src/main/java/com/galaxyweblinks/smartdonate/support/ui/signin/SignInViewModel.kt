@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.galaxyweblinks.smartdonate.support.data.auth.AppAuthClient
 import com.galaxyweblinks.smartdonate.support.data.auth.AuthRepository
+import com.galaxyweblinks.smartdonate.support.data.auth.SignInStep
 import com.galaxyweblinks.smartdonate.support.data.auth.signInError
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -34,7 +35,7 @@ class SignInViewModel @Inject constructor(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                current.value = SignInState(error = signInError(error))
+                current.value = SignInState(error = signInError(error, SignInStep.Browser))
             }
         }
     }
@@ -46,14 +47,16 @@ class SignInViewModel @Inject constructor(
                 return@launch
             }
             current.value = SignInState(busy = true)
+            var step = SignInStep.Callback
             try {
                 val (token, nonce) = client.idToken(intent)
+                step = SignInStep.SupportServer
                 auth.exchange(token, nonce, Build.MODEL.take(191))
                 current.value = SignInState()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                current.value = SignInState(error = signInError(error))
+                current.value = SignInState(error = signInError(error, step))
             }
         }
     }

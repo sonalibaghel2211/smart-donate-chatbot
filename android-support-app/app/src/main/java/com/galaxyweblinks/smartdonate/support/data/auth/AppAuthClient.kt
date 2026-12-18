@@ -11,6 +11,7 @@ import javax.inject.Inject
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
+import net.openid.appauth.AuthorizationException
 import net.openid.appauth.AuthorizationRequest
 import net.openid.appauth.AuthorizationResponse
 import net.openid.appauth.AuthorizationService
@@ -48,14 +49,15 @@ class AppAuthClient @Inject constructor(@ApplicationContext private val context:
     }
 
     suspend fun idToken(intent: Intent): Pair<String, String> {
-        val response = requireNotNull(AuthorizationResponse.fromIntent(intent))
-        val nonce = requireNotNull(response.request.nonce)
+        AuthorizationException.fromIntent(intent)?.let { throw SignInFailure(SignInStep.Callback, it) }
+        val response = AuthorizationResponse.fromIntent(intent) ?: throw SignInFailure(SignInStep.Callback)
+        val nonce = response.request.nonce ?: throw SignInFailure(SignInStep.Callback)
         val service = AuthorizationService(context)
         return try {
             suspendCancellableCoroutine { continuation ->
                 service.performTokenRequest(response.createTokenExchangeRequest()) { tokens, error ->
                     val idToken = tokens?.idToken
-                    if (idToken == null) continuation.resumeWithException(error ?: IllegalStateException("ID token missing"))
+                    if (idToken == null) continuation.resumeWithException(SignInFailure(SignInStep.Token, error))
                     else continuation.resume(idToken to nonce)
                 }
             }

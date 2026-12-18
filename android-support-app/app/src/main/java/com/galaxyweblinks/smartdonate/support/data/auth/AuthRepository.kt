@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import retrofit2.HttpException
 
 sealed interface AuthState {
     data object Checking : AuthState
@@ -96,7 +95,8 @@ class AuthRepository @Inject constructor(private val api: AuthApi, private val s
                 // No session is exposed to the app when secure storage fails.
             }
             clear()
-            throw error
+            if (error is CancellationException) throw error
+            throw SignInFailure(SignInStep.SecureStorage, error)
         }
         access = session.accessToken
         mutableState.value = AuthState.SignedIn(session.agent)
@@ -115,10 +115,3 @@ class AuthRepository @Inject constructor(private val api: AuthApi, private val s
         }
     }
 }
-
-fun signInError(error: Throwable): String =
-    if (error is HttpException && error.code() in listOf(401, 403)) {
-        "This account is not approved for support."
-    } else {
-        "Could not sign in. Check your connection and try again."
-    }

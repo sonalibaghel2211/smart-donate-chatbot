@@ -145,8 +145,8 @@ async function readChatbotResponse(response: Response): Promise<ChatbotResponse>
   } catch {
     throw new Error(
       response.status >= 500
-        ? `The assistant service is temporarily unavailable (HTTP ${response.status}). Please try again shortly or talk to a human.`
-        : "The assistant returned an unexpected response. Refresh the page and try again.",
+        ? "Could not connect to support. Please try again."
+        : "Could not read the response. Please try again.",
     );
   }
 
@@ -273,13 +273,9 @@ export function ChatbotSupport({
           }
           setSupportStatus(toSupportStatus(result.status));
         })
-        .catch((historyError) => {
-          setError(
-            historyError instanceof Error
-              ? historyError.message
-              : "Could not refresh chat history.",
-          );
-        });
+        // Background refreshes retry automatically. Keep the existing history
+        // visible without repeatedly showing an error in the conversation.
+        .catch(() => {});
     };
     events.onmessage = refreshHistory;
     const reconciliation = window.setInterval(refreshHistory, 15_000);

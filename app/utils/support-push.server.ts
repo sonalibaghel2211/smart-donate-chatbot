@@ -56,6 +56,13 @@ async function sendSupportPush(event: SupportPushEvent) {
   const recipients = devices.filter(({ agent }) =>
     isSupportPushRecipient(agent, allowlist, recipientId) && !recentlyNotified.has(`${event.conversationId}:${agent.id}`),
   );
+  if (recipients.length === 0) {
+    console.info(`[support-push] No eligible devices for ${event.kind}.`, {
+      devicesFound: devices.length,
+      assigned: recipientId !== null,
+    });
+    return;
+  }
   for (const { agentId } of recipients) recentlyNotified.set(`${event.conversationId}:${agentId}`, now + 30_000);
 
   const message = buildSupportPush(event);
@@ -63,8 +70,13 @@ async function sendSupportPush(event: SupportPushEvent) {
     const batch = recipients.slice(index, index + 500);
     try {
       const result = await client.sendEachForMulticast({ ...message, tokens: batch.map(({ fcmToken }) => fcmToken) });
+      console.info(`[support-push] FCM result for ${event.kind}.`, {
+        successCount: result.successCount,
+        failureCount: result.failureCount,
+      });
       await Promise.all(result.responses.map(async ({ error }, deviceIndex) => {
         if (!error) return;
+        console.error("[support-push] Firebase delivery error:", error.code);
         if (
           error.code === "messaging/registration-token-not-registered" ||
           error.code === "messaging/invalid-registration-token" ||

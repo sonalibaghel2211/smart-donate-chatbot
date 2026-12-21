@@ -4,9 +4,11 @@ import {
   supportAuthStateCookie,
 } from "../utils/support-auth.server";
 
-export const loader = async (_args: LoaderFunctionArgs) => {
+export const loader = async ({ request }: LoaderFunctionArgs) => {
   try {
-    const { authorizationUrl, state } = await beginSupportLogin();
+    const { authorizationUrl, state } = await beginSupportLogin({
+      chooseAccount: new URL(request.url).searchParams.has("switch"),
+    });
     return new Response(null, {
       status: 302,
       headers: {

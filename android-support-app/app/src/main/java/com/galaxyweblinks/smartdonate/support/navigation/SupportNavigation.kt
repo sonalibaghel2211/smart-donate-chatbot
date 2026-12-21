@@ -36,7 +36,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.galaxyweblinks.smartdonate.support.data.api.Agent
+import com.galaxyweblinks.smartdonate.support.data.api.InboxItem
+import com.galaxyweblinks.smartdonate.support.ui.components.agentLabel
+import com.galaxyweblinks.smartdonate.support.data.diagnostics.DiagnosticsLog
 import com.galaxyweblinks.smartdonate.support.data.support.EventsClient
+import com.galaxyweblinks.smartdonate.support.ui.diagnostics.DebugLogScreen
 import com.galaxyweblinks.smartdonate.support.push.ForegroundConversation
 import com.galaxyweblinks.smartdonate.support.push.NotificationChannels
 import com.galaxyweblinks.smartdonate.support.push.NotificationPreferences
@@ -59,10 +63,12 @@ fun SupportNavigation(
     events: EventsClient,
     foreground: ForegroundConversation,
     preferences: NotificationPreferences,
+    log: DiagnosticsLog,
 ) {
     val nav = rememberNavController()
     val snackbars = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    var taking by remember { mutableStateOf<InboxItem?>(null) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val context = LocalContext.current
     val pending by targets.pending.collectAsStateWithLifecycle()
@@ -117,7 +123,7 @@ fun SupportNavigation(
         AlertDialog(
             onDismissRequest = { scope.launch { preferences.markAsked() } },
             title = { Text("Turn on support notifications?") },
-            text = { Text("Get an alert when a merchant needs help, even when the app is in the background.") },
+            text = { Text("Get an alert when a merchant needs help, even when the app is closed.") },
             confirmButton = {
                 TextButton(onClick = {
                     scope.launch {
@@ -132,6 +138,24 @@ fun SupportNavigation(
         )
     }
 
+    taking?.let { item ->
+        AlertDialog(
+            onDismissRequest = { taking = null },
+            title = { Text("Assigned to ${agentLabel(item.assignedAgent)}") },
+            text = { Text("Take over to read and answer this chat. It will move from their inbox to yours.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    taking = null
+                    inbox.takeOver(item.id) { taken ->
+                        if (taken) nav.navigate("conversation/${item.id}") { launchSingleTop = true }
+                        else scope.launch { snackbars.showSnackbar("This chat could not be taken over. Try again.") }
+                    }
+                }) { Text("Take over") }
+            },
+            dismissButton = { TextButton(onClick = { taking = null }) { Text("Cancel") } },
+        )
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize().safeDrawingPadding(),
         contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
@@ -142,20 +166,25 @@ fun SupportNavigation(
                 val state by inbox.state.collectAsStateWithLifecycle()
                 LaunchedEffect(Unit) { inbox.refresh() }
                 InboxScreen(
-                    state, agent.id, inbox::setFilter, { inbox.refresh(showSpinner = true) },
+                    state, agent, inbox::setFilter, inbox::setProject, { inbox.refresh(showSpinner = true) },
                     onOpen = { id -> nav.navigate("conversation/$id") { launchSingleTop = true } },
-                    onAssignedElsewhere = { scope.launch { snackbars.showSnackbar("This conversation is assigned to another agent.") } },
+                    onAssignedElsewhere = { taking = it },
                     onSettings = { nav.navigate("settings") { launchSingleTop = true } },
-                    onQuery = inbox::setQuery, onPriority = inbox::setPriority,
+                    onQuery = inbox::setQuery,
                     notifications = banner,
                 )
             }
             composable("settings") {
                 val busy by settings.busy.collectAsStateWithLifecycle()
+                val state by inbox.state.collectAsStateWithLifecycle()
                 SettingsScreen(
-                    agent, enabled, settings.firebaseConfigured, busy, { nav.popBackStack() },
-                    openNotificationSettings, settings::signOut, banner,
+                    agent, state.projects, enabled, settings.firebaseConfigured, busy, { nav.popBackStack() },
+                    openNotificationSettings, { nav.navigate("debug-log") { launchSingleTop = true } }, settings::signOut,
                 )
+            }
+            composable("debug-log") {
+                val lines by log.lines.collectAsStateWithLifecycle()
+                DebugLogScreen(lines, log::export, log::clear) { nav.popBackStack() }
             }
             composable("conversation/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
                 val id = requireNotNull(entry.arguments?.getString("id"))
@@ -179,11 +208,11 @@ fun SupportNavigation(
                     if (state.id == id) state else com.galaxyweblinks.smartdonate.support.ui.conversation.ConversationState(),
                     onBack = { nav.popBackStack() }, onDraft = conversation::setDraft, onSend = conversation::send,
                     onRetry = conversation::retry, onReload = conversation::reload, onOlder = conversation::loadOlder,
-                    onJoin = conversation::join, onClose = conversation::close,
+                    onJoin = conversation::join, onClose = conversation::close, onReopen = conversation::reopen,
                     onSuggestions = conversation::loadSuggestions,
                     onCheckWriting = conversation::checkWriting,
                     onDismissCorrection = conversation::dismissCorrection,
-                    onWorkspace = conversation::workspace,
+                    onPriority = conversation::setPriority,
                 )
             }
         }

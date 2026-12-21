@@ -5,6 +5,7 @@ import {
   requireSupportAgent,
 } from "../utils/support-auth.server";
 import { CHAT_SUPPORT_STATUS } from "../utils/chatbot-support";
+import { supportProject } from "../utils/support-projects";
 import {
   chatMessageBeforeWhere,
   decodeChatMessageCursor,
@@ -86,6 +87,8 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
       conversation: {
         id: conversation.id,
         shop: conversation.shop,
+        project: supportProject(conversation.project),
+        priority: conversation.priority,
         status: conversation.status,
         assignedAgent: conversation.assignedAgent,
         hasMore,

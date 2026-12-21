@@ -1,6 +1,5 @@
 package com.galaxyweblinks.smartdonate.support.di
 
-import android.util.Log
 import com.galaxyweblinks.smartdonate.support.BuildConfig
 import com.galaxyweblinks.smartdonate.support.data.api.AuthApi
 import com.galaxyweblinks.smartdonate.support.data.api.SupportApi
@@ -10,6 +9,8 @@ import com.galaxyweblinks.smartdonate.support.data.auth.SupportAuthenticator
 import com.galaxyweblinks.smartdonate.support.data.auth.TokenStore
 import com.galaxyweblinks.smartdonate.support.push.FirebaseTokenSource
 import com.galaxyweblinks.smartdonate.support.push.PushTokenSource
+import com.galaxyweblinks.smartdonate.support.data.diagnostics.DiagnosticsLog
+import com.galaxyweblinks.smartdonate.support.data.diagnostics.HttpLogInterceptor
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -51,24 +52,32 @@ object SupportModule {
     @Provides @Singleton @ApplicationScope
     fun applicationScope() = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private fun http() = OkHttpClient.Builder()
+    private fun http(log: DiagnosticsLog) = OkHttpClient.Builder()
         .followRedirects(false)
         .followSslRedirects(false)
         .callTimeout(20, TimeUnit.SECONDS)
-        .apply {
-            if (BuildConfig.DEBUG) addInterceptor { chain ->
-                chain.proceed(chain.request()).also { response ->
-                    Log.d("SupportHttp", "${response.request.method} ${response.code}")
-                }
+        .addNetworkInterceptor(HttpLogInterceptor { log.add("SERVER", it) })
+        .addInterceptor { chain ->
+            // Failures before a connection exists never reach a network interceptor.
+            try {
+                chain.proceed(chain.request())
+            } catch (error: java.net.ConnectException) {
+                log.add("SERVER", "Could not connect")
+                throw error
+            } catch (error: java.net.UnknownHostException) {
+                log.add("SERVER", "Server address not found. The phone may be offline.")
+                throw error
             }
         }
 
     @Provides @Singleton
-    fun authApi(json: Json): AuthApi = retrofit(http().build(), json).create(AuthApi::class.java)
+    fun authApi(json: Json, log: DiagnosticsLog): AuthApi = retrofit(http(log).build(), json).create(AuthApi::class.java)
 
     @Provides @Singleton @Authorized
-    fun authorizedClient(interceptor: AuthInterceptor, authenticator: SupportAuthenticator): OkHttpClient =
-        http().addInterceptor(interceptor).authenticator(authenticator).build()
+    fun authorizedClient(
+        interceptor: AuthInterceptor, authenticator: SupportAuthenticator, log: DiagnosticsLog,
+    ): OkHttpClient =
+        http(log).addInterceptor(interceptor).authenticator(authenticator).build()
 
     @Provides @Singleton
     fun supportApi(@Authorized client: OkHttpClient, json: Json): SupportApi =

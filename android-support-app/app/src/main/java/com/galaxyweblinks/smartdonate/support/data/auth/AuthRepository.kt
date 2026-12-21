@@ -15,10 +15,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import retrofit2.HttpException
+
+private const val SessionEnded = "Your session ended. Sign in again to continue."
 
 sealed interface AuthState {
     data object Checking : AuthState
-    data object SignedOut : AuthState
+    /** There is a saved sign-in, but the server could not be reached to confirm it. */
+    data object Unreachable : AuthState
+    data class SignedOut(val notice: String? = null) : AuthState
     data class SignedIn(val agent: Agent) : AuthState
 }
 
@@ -33,7 +38,10 @@ class AuthRepository @Inject constructor(private val api: AuthApi, private val s
     fun accessToken(): String? = access
 
     suspend fun restore() = lock.withLock {
-        if (mutableState.value == AuthState.Checking) refreshFromStorage()
+        if (mutableState.value is AuthState.Checking || mutableState.value is AuthState.Unreachable) {
+            mutableState.value = AuthState.Checking
+            refreshFromStorage()
+        }
     }
 
     suspend fun exchange(idToken: String, nonce: String, deviceName: String) = lock.withLock {
@@ -44,7 +52,7 @@ class AuthRepository @Inject constructor(private val api: AuthApi, private val s
         val current = access ?: return@withLock null
         if (current != failedAccess) return@withLock current
         refreshFromStorage()
-        access
+        access.takeIf { it != failedAccess }
     }
 
     suspend fun signOut(fcmToken: String?, deleteFcmToken: suspend () -> Unit) = lock.withLock {
@@ -80,8 +88,14 @@ class AuthRepository @Inject constructor(private val api: AuthApi, private val s
             if (token == null) clear() else persist(api.refresh(RefreshRequest(token)))
         } catch (error: CancellationException) {
             throw error
-        } catch (_: Exception) {
-            clear()
+        } catch (error: Exception) {
+            // Only the server can end a session. A lost connection or a server fault must not sign anyone out.
+            val refused = error is HttpException && error.code() in 400..499 && error.code() != 429
+            val offline = error is HttpException || error is java.io.IOException
+            when {
+                refused || !offline -> clear(SessionEnded)
+                access == null -> mutableState.value = AuthState.Unreachable
+            }
         }
     }
 
@@ -102,7 +116,7 @@ class AuthRepository @Inject constructor(private val api: AuthApi, private val s
         mutableState.value = AuthState.SignedIn(session.agent)
     }
 
-    private suspend fun clear() {
+    private suspend fun clear(notice: String? = null) {
         access = null
         try {
             store.clear()
@@ -111,7 +125,7 @@ class AuthRepository @Inject constructor(private val api: AuthApi, private val s
         } catch (_: Exception) {
             // The in-memory session must still end on a storage failure.
         } finally {
-            mutableState.value = AuthState.SignedOut
+            mutableState.value = AuthState.SignedOut(notice)
         }
     }
 }

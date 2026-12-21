@@ -6,6 +6,7 @@ import {
 } from "../utils/support-auth.server";
 import { CHAT_SUPPORT_STATUS } from "../utils/chatbot-support";
 import { queueSupportPush } from "../utils/support-push.server";
+import { PROJECT_ID_PATTERN, supportProject, supportProjects } from "../utils/support-projects";
 
 const SUPPORT_STATUSES = [
   CHAT_SUPPORT_STATUS.WAITING_FOR_AGENT,
@@ -19,10 +20,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const query = (params.get("q") ?? "").trim().slice(0, 100);
   const status = params.get("status");
   const priority = params.get("priority");
+  const project = params.get("project") ?? "";
   const conversations = await prisma.chatConversation.findMany({
     where: {
       status: { in: SUPPORT_STATUSES.includes(status as typeof SUPPORT_STATUSES[number]) ? [status!] : SUPPORT_STATUSES },
       ...(["URGENT", "HIGH", "NORMAL", "LOW"].includes(priority ?? "") ? { priority: priority! } : {}),
+      ...(PROJECT_ID_PATTERN.test(project) ? { project } : {}),
       ...(query ? { OR: [
         { shop: { contains: query } },
         { messages: { some: { role: "user", content: { contains: query } } } },
@@ -49,12 +52,20 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     orderBy: { name: "asc" },
     select: { id: true, name: true, email: true },
   });
+  const waiting = await prisma.chatConversation.groupBy({
+    by: ["project"],
+    where: { status: CHAT_SUPPORT_STATUS.WAITING_FOR_AGENT, expiresAt: { gt: new Date() } },
+    _count: { _all: true },
+  });
+  const waitingByProject = new Map(waiting.map((row) => [row.project, row._count._all]));
 
   return Response.json(
     {
+      projects: supportProjects().map((item) => ({ ...item, waiting: waitingByProject.get(item.id) ?? 0 })),
       conversations: conversations.map((conversation) => ({
         id: conversation.id,
         shop: conversation.shop,
+        project: supportProject(conversation.project),
         status: conversation.status,
         priority: conversation.priority,
         awaitingReply: conversation.status !== "CLOSED" && !!conversation.lastCustomerMessageAt &&

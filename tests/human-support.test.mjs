@@ -43,6 +43,7 @@ async function loadEsmHelper(relativePath) {
   return import(`data:text/javascript;base64,${Buffer.from(result.outputText).toString("base64")}`);
 }
 
+const projectsModule = await loadEsmHelper("../app/utils/support-projects.ts");
 const statuses = {
   AI: "AI",
   WAITING_FOR_AGENT: "WAITING_FOR_AGENT",
@@ -483,7 +484,7 @@ test("the AI provider can be Groq, a local model or off", async () => {
 });
 
 test("draft replies follow the latest turn and respect agent assignment", async () => {
-  const conversation = { assignedAgentId: null };
+  const conversation = { assignedAgentId: null, project: "smart-donate" };
   let latest = { role: "user", content: "refund please" };
   const matched = [];
   const { loader } = await loadCommonJs("../app/routes/api.support.suggestions.tsx", {
@@ -502,6 +503,7 @@ test("draft replies follow the latest turn and respect agent assignment", async 
     "../utils/chatbot-help.server": await loadEsmHelper(
       "../app/utils/chatbot-help.server.ts",
     ),
+    "../utils/support-projects": projectsModule,
     "../utils/chatbot-matcher.server": {
       findHelp: async (text) => {
         matched.push(text);
@@ -525,6 +527,10 @@ test("draft replies follow the latest turn and respect agent assignment", async 
   latest = { role: "agent", content: "Refund instructions" };
   assert.deepEqual((await (await loader(request())).json()).drafts, []);
   assert.deepEqual(matched, ["refund please", "hello?"]);
+  latest = { role: "user", content: "refund please" };
+  conversation.project = "another-app";
+  assert.deepEqual((await (await loader(request())).json()).drafts, []);
+  assert.deepEqual(matched, ["refund please", "hello?"], "Smart Donate help is never offered to another app");
   conversation.assignedAgentId = "agent-2";
   assert.equal((await loader(request())).status, 409);
 });
@@ -654,6 +660,7 @@ test("agent assignment waits for an explicit join and replies activate the threa
   const conversation = {
     id: validConversationId,
     shop: "alpha.myshopify.com",
+    project: "smart-donate",
     status: statuses.WAITING_FOR_AGENT,
     assignedAgentId: null,
     expiresAt: new Date(Date.now() + 60_000),
@@ -716,12 +723,14 @@ test("agent assignment waits for an explicit join and replies activate the threa
     assertSameOrigin: () => {},
   };
   const listRoute = await loadCommonJs("../app/routes/api.support.conversations.tsx", {
+    "../utils/support-projects": projectsModule,
     "../utils/support-push.server": { queueSupportPush: () => {} },
     "../db.server": { default: prisma },
     "../utils/support-auth.server": supportAuth,
     "../utils/chatbot-support": { CHAT_SUPPORT_STATUS: statuses },
   });
   const detailRoute = await loadCommonJs("../app/routes/api.support.conversations.$id.tsx", {
+    "../utils/support-projects": projectsModule,
     "../db.server": { default: prisma },
     "../utils/support-auth.server": supportAuth,
     "../utils/chatbot-support": { CHAT_SUPPORT_STATUS: statuses },

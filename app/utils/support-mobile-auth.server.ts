@@ -4,10 +4,13 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import prisma from "../db.server";
 import { getOidcConfiguration } from "./support-auth.server";
 import { isApprovedSupportAgentEmail } from "./support-auth-helpers";
-import { MOBILE_ID_TOKEN_MAX_AGE_SECONDS, mobileAgentClaims } from "./support-mobile-helpers";
+import { saveSupportAgent } from "./support-agents.server";
+import { MOBILE_ID_TOKEN_MAX_AGE_SECONDS, mobileAgentClaims, type SignInProblem } from "./support-mobile-helpers";
 
 type Agent = { id: string; name: string; email: string };
 const publicAgent = { id: true, name: true, email: true } as const;
+type MobileTokens = Awaited<ReturnType<typeof issueTokens>>;
+export type ExchangeResult = { session: MobileTokens } | { problem: SignInProblem; email?: string };
 let jwks: ReturnType<typeof createRemoteJWKSet> | undefined;
 
 function hash(value: string) {
@@ -40,16 +43,16 @@ async function issueTokens(tx: Prisma.TransactionClient, agent: Agent, familyId:
   return { accessToken, accessTokenExpiresAt, refreshToken, refreshTokenExpiresAt, agent };
 }
 
-export async function exchangeMobileIdToken(idToken: string, nonce: string) {
+export async function exchangeMobileIdToken(idToken: string, nonce: string): Promise<ExchangeResult> {
   const issuer = process.env.SUPPORT_OIDC_ISSUER?.trim();
   const audiences = (process.env.SUPPORT_OIDC_ANDROID_CLIENT_ID ?? "").split(",").map((id) => id.trim()).filter(Boolean);
-  if (!issuer || !audiences.length) return null;
+  if (!issuer || !audiences.length) return { problem: "not_configured" };
 
   let claims;
   try {
     const config = await getOidcConfiguration();
     const jwksUri = config.serverMetadata().jwks_uri;
-    if (!jwksUri || new URL(jwksUri).protocol !== "https:") return null;
+    if (!jwksUri || new URL(jwksUri).protocol !== "https:") return { problem: "not_configured" };
     jwks ??= createRemoteJWKSet(new URL(jwksUri));
     ({ payload: claims } = await jwtVerify(idToken, jwks, {
       issuer, audience: audiences, requiredClaims: ["exp", "iat", "sub", "nonce"],
@@ -58,30 +61,23 @@ export async function exchangeMobileIdToken(idToken: string, nonce: string) {
   } catch (error) {
     const detail = error instanceof Error ? `${error.name}: ${error.message}` : "Unknown error";
     console.error("[support-mobile-auth] ID token verification failed:", detail);
-    return null;
+    return { problem: "token_rejected" };
   }
 
   const now = new Date();
-  const identity = mobileAgentClaims(claims, nonce, audiences, mobileAllowlist(), Math.floor(now.getTime() / 1000));
-  if (!identity) {
-    console.error("[support-mobile-auth] ID token claims rejected.");
-    return null;
-  }
+  const checked = mobileAgentClaims(claims, nonce, audiences, mobileAllowlist(), Math.floor(now.getTime() / 1000));
+  if (!("identity" in checked)) return checked;
+  const { identity } = checked;
 
   // Store a single redemption per signed login nonce beyond its exchange window.
   const redemptionId = hash(JSON.stringify([issuer, identity.oidcSubject, nonce]));
   try {
     return await prisma.$transaction(async (tx) => {
-      const agent = await tx.supportAgent.upsert({
-        where: { oidcSubject: identity.oidcSubject },
-        create: identity,
-        update: { name: identity.name, email: identity.email },
-        select: publicAgent,
-      });
-      return issueTokens(tx, agent, randomUUID(), now, redemptionId);
+      const agent = await saveSupportAgent(tx, identity);
+      return { session: await issueTokens(tx, agent, randomUUID(), now, redemptionId) };
     });
   } catch (error) {
-    if (error && typeof error === "object" && "code" in error && error.code === "P2002") return null;
+    if (error && typeof error === "object" && "code" in error && error.code === "P2002") return { problem: "already_used" };
     throw error;
   }
 }

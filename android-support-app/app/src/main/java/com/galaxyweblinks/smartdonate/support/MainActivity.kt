@@ -26,11 +26,23 @@ import com.galaxyweblinks.smartdonate.support.push.NotificationPreferences
 import com.galaxyweblinks.smartdonate.support.ui.conversation.ConversationViewModel
 import com.galaxyweblinks.smartdonate.support.ui.inbox.InboxViewModel
 import com.galaxyweblinks.smartdonate.support.ui.settings.SettingsViewModel
-import com.galaxyweblinks.smartdonate.support.ui.signin.SignInScreen
+import com.galaxyweblinks.smartdonate.support.ui.signin.SignInRoute
 import com.galaxyweblinks.smartdonate.support.ui.signin.SignInViewModel
 import com.galaxyweblinks.smartdonate.support.ui.theme.SupportTheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
+import com.galaxyweblinks.smartdonate.support.data.diagnostics.DiagnosticsLog
+import com.galaxyweblinks.smartdonate.support.ui.components.EmptyState
+import com.galaxyweblinks.smartdonate.support.ui.diagnostics.DebugLogScreen
+import kotlinx.coroutines.launch
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -38,6 +50,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var events: EventsClient
     @Inject lateinit var foreground: ForegroundConversation
     @Inject lateinit var preferences: NotificationPreferences
+    @Inject lateinit var log: DiagnosticsLog
 
     private val targets: NotificationViewModel by viewModels()
     private val signIn: SignInViewModel by viewModels()
@@ -58,11 +71,28 @@ class MainActivity : ComponentActivity() {
                         AuthState.Checking -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
                         }
-                        AuthState.SignedOut -> SignInScreen(signIn, pending != null)
+                        AuthState.Unreachable -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            EmptyState(
+                                R.drawable.ic_support_notification, "Can't reach the support server",
+                                "You're still signed in. Check your connection, then try again.",
+                            ) {
+                                Button(onClick = { lifecycleScope.launch { auth.restore() } }) { Text("Try again") }
+                                TextButton(onClick = settings::signOut) { Text("Sign out") }
+                            }
+                        }
+                        is AuthState.SignedOut -> {
+                            var showLog by rememberSaveable { mutableStateOf(false) }
+                            if (showLog) {
+                                val lines by log.lines.collectAsStateWithLifecycle()
+                                Box(Modifier.safeDrawingPadding()) {
+                                    DebugLogScreen(lines, log::export, log::clear) { showLog = false }
+                                }
+                            } else SignInRoute(signIn, state.notice, pending != null) { showLog = true }
+                        }
                         is AuthState.SignedIn -> key(state.agent.id) {
                             SupportNavigation(
                                 state.agent, targets, inbox, conversation, settings,
-                                events, foreground, preferences,
+                                events, foreground, preferences, log,
                             )
                         }
                     }

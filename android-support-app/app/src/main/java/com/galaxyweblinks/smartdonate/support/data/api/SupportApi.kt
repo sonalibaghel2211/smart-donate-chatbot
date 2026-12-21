@@ -14,6 +14,12 @@ import retrofit2.http.Query
 @Serializable
 data class Agent(val id: String, val name: String, val email: String? = null)
 
+/** The Shopify app a conversation came from. The default covers servers without project support. */
+@Serializable
+data class Project(val id: String, val name: String, val color: String, val waiting: Int = 0) {
+    companion object { val Default = Project("smart-donate", "Smart Donate", "#6C4A79") }
+}
+
 @Serializable
 enum class Status { WAITING_FOR_AGENT, ACTIVE_HUMAN_SUPPORT, CLOSED }
 
@@ -40,6 +46,7 @@ data class InboxItem(
     val unread: Boolean,
     val priority: String = "NORMAL",
     val overdue: Boolean = false,
+    val project: Project = Project.Default,
 )
 
 @Serializable
@@ -51,9 +58,13 @@ data class Conversation(
     val hasMore: Boolean,
     val nextCursor: String?,
     val messages: List<ChatMessage>,
+    val project: Project = Project.Default,
+    val priority: String? = null,
 )
 
-@Serializable data class InboxResponse(val conversations: List<InboxItem>, val agents: List<Agent>)
+@Serializable data class InboxResponse(
+    val conversations: List<InboxItem>, val agents: List<Agent>, val projects: List<Project> = emptyList(),
+)
 @Serializable data class ConversationResponse(val conversation: Conversation)
 @Serializable data class ReplyRequest(val message: String)
 @Serializable data class ReplyResponse(val message: ChatMessage)
@@ -64,14 +75,7 @@ data class Conversation(
 @Serializable data class ConversationAction(val action: String, val conversationId: String, val status: Status? = null)
 @Serializable data class ConversationActionResponse(val status: Status, val assignedAgentId: String?)
 @Serializable data class SupportEvent(val conversationIds: List<String>)
-@Serializable data class WorkspaceConversation(val shop: String, val priority: String)
-@Serializable data class SupportWorkspaceData(
-    val conversation: WorkspaceConversation? = null,
-)
-@Serializable data class WorkspaceAction(
-    val action: String, val conversationId: String,
-    val text: String? = null, val title: String? = null, val id: String? = null, val priority: String? = null,
-)
+@Serializable data class PriorityAction(val action: String, val conversationId: String, val priority: String)
 
 @Serializable data class ExchangeRequest(val idToken: String, val nonce: String, val deviceName: String? = null)
 @Serializable data class RefreshRequest(val refreshToken: String)
@@ -98,11 +102,9 @@ interface AuthApi {
 }
 
 interface SupportApi {
-    @GET("api/support/workspace")
-    suspend fun workspace(@Query("conversationId") id: String): SupportWorkspaceData
-
     @POST("api/support/workspace")
-    suspend fun workspaceAction(@Body action: WorkspaceAction): Response<Unit>
+    suspend fun setPriority(@Body action: PriorityAction): Response<Unit>
+
     @GET("api/support/suggestions")
     suspend fun suggestions(@Query("conversationId") id: String): ReplySuggestions
 
@@ -110,7 +112,8 @@ interface SupportApi {
     suspend fun correct(@Body request: CorrectionRequest): CorrectionResponse
 
     @GET("api/support/conversations")
-    suspend fun inbox(@Query("q") query: String = "", @Query("priority") priority: String = "", @Query("status") status: String = ""): InboxResponse
+    suspend fun inbox(@Query("q") query: String = "", @Query("status") status: String = "",
+        @Query("project") project: String = ""): InboxResponse
 
     @GET("api/support/conversations/{id}")
     suspend fun conversation(@Path("id") id: String, @Query("before") before: String? = null): ConversationResponse

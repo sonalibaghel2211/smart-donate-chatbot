@@ -6,8 +6,6 @@ import com.galaxyweblinks.smartdonate.support.data.api.ChatMessage
 import com.galaxyweblinks.smartdonate.support.data.api.Conversation
 import com.galaxyweblinks.smartdonate.support.data.api.Status
 import com.galaxyweblinks.smartdonate.support.data.api.ReplySuggestion
-import com.galaxyweblinks.smartdonate.support.data.api.SupportWorkspaceData
-import com.galaxyweblinks.smartdonate.support.data.api.WorkspaceAction
 import com.galaxyweblinks.smartdonate.support.data.support.SupportRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
@@ -42,9 +40,6 @@ data class ConversationState(
     val correction: String? = null,
     val checkingWriting: Boolean = false,
     val writingError: Boolean = false,
-    val workspace: SupportWorkspaceData? = null,
-    val workspaceBusy: Boolean = false,
-    val workspaceError: String? = null,
 ) {
     val canSend get() = canSendReply(draft) &&
         conversation?.status?.let { it != Status.CLOSED } == true &&
@@ -87,21 +82,20 @@ class ConversationViewModel @Inject constructor(private val repository: SupportR
         it.copy(draft = value.take(ReplyLimit), correction = null, writingError = false)
     }
 
-    fun workspace(action: WorkspaceAction? = null) {
+    fun setPriority(priority: String) {
         val id = current.value.id ?: return
-        if (current.value.workspaceBusy) return
-        current.update { it.copy(workspaceBusy = true, workspaceError = null) }
+        if (current.value.updating) return
+        current.update { it.copy(updating = true, error = null) }
         session?.launch {
             try {
-                if (action != null) repository.workspaceAction(action)
-                val data = repository.workspace(id)
-                current.update { if (it.id == id) it.copy(workspace = data) else it }
+                repository.setPriority(id, priority)
+                current.update { if (it.id == id) it.copy(conversation = it.conversation?.copy(priority = priority)) else it }
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
-                current.update { if (it.id == id) it.copy(workspaceError = "Could not save or load support tools. Check before retrying.") else it }
+            } catch (error: Exception) {
+                failure(error, "The priority could not be changed.")
             } finally {
-                current.update { if (it.id == id) it.copy(workspaceBusy = false) else it }
+                current.update { if (it.id == id) it.copy(updating = false) else it }
             }
         }
     }
@@ -248,16 +242,17 @@ class ConversationViewModel @Inject constructor(private val repository: SupportR
         }
     }
 
-    fun join() = update(false)
-    fun close() = update(true)
+    fun join() = update(repository::join)
+    fun close() = update(repository::close)
+    fun reopen() = update(repository::reopen)
 
-    private fun update(close: Boolean) {
+    private fun update(change: suspend (String) -> Unit) {
         val id = current.value.id ?: return
         if (current.value.updating || current.value.pending.any { it.sending }) return
         current.update { it.copy(updating = true) }
         session?.launch {
             try {
-                if (close) repository.close(id) else repository.join(id)
+                change(id)
                 reload()
             } catch (error: CancellationException) {
                 throw error

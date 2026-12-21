@@ -16,6 +16,8 @@ firebase = "34.9.0"
 googleServices = "4.4.4"
 appauth = "0.11.1"
 tink = "1.19.0"
+browser = "1.9.0"
+robolectric = "4.16"
 
 [libraries]
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
@@ -42,6 +44,8 @@ coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", ve
 firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "firebase" }
 firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
 appauth = { module = "net.openid:appauth", version.ref = "appauth" }
+browser = { module = "androidx.browser:browser", version.ref = "browser" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 tink = { module = "com.google.crypto.tink:tink-android", version.ref = "tink" }
 junit = { module = "junit:junit", version = "4.13.2" }
 turbine = { module = "app.cash.turbine:turbine", version = "1.2.1" }

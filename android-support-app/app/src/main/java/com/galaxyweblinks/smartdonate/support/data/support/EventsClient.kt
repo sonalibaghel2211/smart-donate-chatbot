@@ -2,6 +2,7 @@ package com.galaxyweblinks.smartdonate.support.data.support
 
 import com.galaxyweblinks.smartdonate.support.BuildConfig
 import com.galaxyweblinks.smartdonate.support.data.api.SupportEvent
+import com.galaxyweblinks.smartdonate.support.data.diagnostics.DiagnosticsLog
 import com.galaxyweblinks.smartdonate.support.di.Authorized
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -24,7 +25,7 @@ import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
 
 @Singleton
-class EventsClient @Inject constructor(@Authorized client: OkHttpClient, private val json: Json) {
+class EventsClient @Inject constructor(@Authorized client: OkHttpClient, private val json: Json, private val log: DiagnosticsLog) {
     private val factory = EventSources.createFactory(
         client.newBuilder().callTimeout(0, TimeUnit.SECONDS).readTimeout(35, TimeUnit.SECONDS).build()
     )
@@ -65,7 +66,10 @@ class EventsClient @Inject constructor(@Authorized client: OkHttpClient, private
         val request = Request.Builder().url(BuildConfig.BASE_URL + "api/support/events")
             .header("Accept", "text/event-stream").build()
         val source = factory.newEventSource(request, object : EventSourceListener() {
-            override fun onOpen(eventSource: EventSource, response: Response) { trySend(null) }
+            override fun onOpen(eventSource: EventSource, response: Response) {
+                log.add("LIVE", "Live updates connected")
+                trySend(null)
+            }
 
             override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
                 val update = runCatching { json.decodeFromString<SupportEvent>(data) }.getOrNull()
@@ -75,6 +79,7 @@ class EventsClient @Inject constructor(@Authorized client: OkHttpClient, private
             override fun onClosed(eventSource: EventSource) { channel.close() }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+                log.add("LIVE", "Live updates disconnected (${response?.code ?: t?.javaClass?.simpleName ?: "closed"})")
                 channel.close(IOException("Support events disconnected"))
             }
         })

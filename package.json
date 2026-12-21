@@ -20,6 +20,7 @@
     "graphql-codegen": "graphql-codegen",
     "vite": "vite",
     "typecheck": "react-router typegen && tsc --noEmit",
+    "support:project": "node scripts/add-support-project.mjs",
     "test:support": "node --test tests/human-support.test.mjs tests/mobile-support.test.mjs"
   },
   "type": "module",

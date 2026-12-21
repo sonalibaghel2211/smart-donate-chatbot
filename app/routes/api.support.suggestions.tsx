@@ -4,6 +4,7 @@ import { requireSupportAgent } from "../utils/support-auth.server";
 import { CHAT_SUPPORT_STATUS } from "../utils/chatbot-support";
 import { HELP_ARTICLES } from "../utils/chatbot-help.server";
 import { findHelp } from "../utils/chatbot-matcher.server";
+import { DEFAULT_PROJECT_ID } from "../utils/support-projects";
 
 const ASSISTANT_ONLY = new Set(["greeting", "thanks", "talkToHuman"]);
 
@@ -31,7 +32,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       },
       expiresAt: { gt: new Date() },
     },
-    select: { assignedAgentId: true },
+    select: { assignedAgentId: true, project: true },
   });
   if (!conversation) {
     return Response.json({ error: "Conversation not found." }, { status: 404 });
@@ -44,6 +45,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       { error: "This conversation is assigned to another agent." },
       { status: 409 },
     );
+  }
+
+  // The help library only covers Smart Donate, so its answers would mislead other apps' merchants.
+  if (conversation.project !== DEFAULT_PROJECT_ID) {
+    return Response.json({ drafts: [] }, { headers: { "Cache-Control": "no-store" } });
   }
 
   // Never resurrect an old question after the customer has moved on.

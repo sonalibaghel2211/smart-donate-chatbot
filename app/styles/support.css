@@ -229,6 +229,28 @@
   font-size: 12px;
 }
 
+.support-replies {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.support-replies details {
+  border: 1px solid #d5cbd9;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.support-replies summary {
+  cursor: pointer;
+  color: #62416f;
+}
+
+.support-replies p {
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+
 .support-correction {
   display: grid;
   gap: 8px;

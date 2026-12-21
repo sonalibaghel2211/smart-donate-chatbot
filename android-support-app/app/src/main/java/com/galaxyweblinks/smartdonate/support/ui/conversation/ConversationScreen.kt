@@ -10,7 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -60,6 +61,8 @@ fun ConversationScreen(
 ) {
     val conversation = state.conversation
     var confirmClose by remember { mutableStateOf(false) }
+    var expandedSuggestion by remember(conversation?.id, state.suggestions) { mutableStateOf<Int?>(null) }
+    var replacement by remember(conversation?.id) { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().imePadding()) {
         TopAppBar(
             title = {
@@ -145,12 +148,18 @@ fun ConversationScreen(
         if (conversation.status != Status.CLOSED) {
             if (state.suggestions.isNotEmpty()) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                    Text("Suggested replies", style = MaterialTheme.typography.labelMedium)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        state.suggestions.forEach { suggestion ->
+                    Text("Suggested support replies", style = MaterialTheme.typography.labelMedium)
+                    state.suggestions.forEachIndexed { index, suggestion ->
+                        TextButton(onClick = { expandedSuggestion = if (expandedSuggestion == index) null else index }) {
+                            Text(suggestion.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (expandedSuggestion == index) {
+                            Text(suggestion.text, Modifier.heightIn(max = 120.dp).verticalScroll(rememberScrollState()))
                             TextButton(onClick = {
-                                onDraft(if (state.draft.isBlank()) suggestion.text else "${state.draft.trimEnd()}\n\n${suggestion.text}")
-                            }) { Text(suggestion.title, maxLines = 2) }
+                                if (state.draft.isNotBlank() && state.draft.trim() != suggestion.text.trim()) replacement = suggestion.text
+                                else onDraft(suggestion.text)
+                                expandedSuggestion = null
+                            }) { Text("Use reply") }
                         }
                     }
                 }
@@ -175,6 +184,14 @@ fun ConversationScreen(
         } else {
             Text("This conversation is closed.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
         }
+    }
+    replacement?.let { suggested ->
+        AlertDialog(
+            onDismissRequest = { replacement = null },
+            title = { Text("Replace your current draft?") },
+            confirmButton = { TextButton(onClick = { onDraft(suggested); replacement = null }) { Text("Replace draft") } },
+            dismissButton = { TextButton(onClick = { replacement = null }) { Text("Cancel") } },
+        )
     }
     if (confirmClose) {
         AlertDialog(

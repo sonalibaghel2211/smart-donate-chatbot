@@ -30,6 +30,7 @@ export function SupportReplyAssist({
   onReplyChange,
 }: SupportReplyAssistProps) {
   const [drafts, setDrafts] = useState<DraftReply[]>([]);
+  const [replacement, setReplacement] = useState<string | null>(null);
   const [correction, setCorrection] = useState<Correction | null>(null);
   /** A correction the agent turned down. Not offered again. */
   const [declined, setDeclined] = useState("");
@@ -37,6 +38,7 @@ export function SupportReplyAssist({
 
   useEffect(() => {
     setDrafts([]);
+    setReplacement(null);
     if (!lastCustomerMessageId) return;
     const controller = new AbortController();
     fetch(
@@ -81,22 +83,25 @@ export function SupportReplyAssist({
   return (
     <div className="support-assist">
       {drafts.length > 0 && (
-        <div className="support-assist__row" role="group" aria-label="Draft replies">
-          <span>Draft replies</span>
+        <div className="support-replies" role="group" aria-label="Suggested support replies">
+          <strong>Suggested support replies</strong>
           {drafts.map((draft) => (
-            <button
-              type="button"
-              key={draft.title}
-              title={draft.text}
-              onClick={() =>
-                onReplyChange(
-                  reply.trim() ? `${reply.trimEnd()}\n\n${draft.text}` : draft.text,
-                )
-              }
-            >
-              {draft.title}
-            </button>
+            <details key={draft.title}>
+              <summary>{draft.text.slice(0, 90)}{draft.text.length > 90 ? "…" : ""}</summary>
+              <p>{draft.text}</p>
+              <button type="button" onClick={() => {
+                if (reply.trim() && reply.trim() !== draft.text.trim()) setReplacement(draft.text);
+                else onReplyChange(draft.text);
+              }}>Use reply</button>
+            </details>
           ))}
+          {replacement !== null && (
+            <div className="support-assist__row">
+              <span>Replace your current draft?</span>
+              <button type="button" onClick={() => { onReplyChange(replacement); setReplacement(null); }}>Replace draft</button>
+              <button type="button" onClick={() => setReplacement(null)}>Cancel</button>
+            </div>
+          )}
         </div>
       )}
       {showCorrection && (

@@ -1,6 +1,7 @@
 import type { Messaging } from "firebase-admin/messaging";
 import prisma from "../db.server";
 import { allowedSupportAgentEmails } from "./support-auth-helpers";
+import { supportProject } from "./support-projects";
 import { buildSupportPush, isSupportPushRecipient, supportPushRecipientId, type SupportPushEvent } from "./support-push";
 
 let messaging: Promise<Messaging | null> | undefined;
@@ -38,16 +39,12 @@ export async function sendSupportPush(event: SupportPushEvent) {
   const client = await getMessagingClient();
   if (!client) return false;
 
-  let assignedAgentId = null;
-  if (event.kind === "customer_message" || event.kind === "priority" || event.kind === "unanswered") {
-    const conversation = await prisma.chatConversation.findUnique({
-      where: { id: event.conversationId }, select: { assignedAgentId: true },
-    });
-    if (!conversation) return false;
-    assignedAgentId = conversation.assignedAgentId;
-  }
+  const conversation = await prisma.chatConversation.findUnique({
+    where: { id: event.conversationId }, select: { assignedAgentId: true, project: true },
+  });
+  if (!conversation) return false;
 
-  const recipientId = supportPushRecipientId(event, assignedAgentId);
+  const recipientId = supportPushRecipientId(event, conversation.assignedAgentId);
   const allowlist = allowedSupportAgentEmails(process.env.SUPPORT_AGENT_EMAILS ?? "");
   const devices = await prisma.supportDevice.findMany({
     where: recipientId ? { agentId: recipientId } : {},
@@ -75,7 +72,7 @@ export async function sendSupportPush(event: SupportPushEvent) {
   }
   for (const { agentId } of recipients) recentlyNotified.set(notificationKey(agentId), now + 30_000);
 
-  const message = buildSupportPush(event);
+  const message = buildSupportPush(event, supportProject(conversation.project).name);
   let delivered = false;
   for (let index = 0; index < recipients.length; index += 500) {
     const batch = recipients.slice(index, index + 500);

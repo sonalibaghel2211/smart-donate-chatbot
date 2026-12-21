@@ -148,6 +148,10 @@ For a release containing human support, first back up the database and run `npx 
 
 The web inbox at `/support` is shared by allowlisted agents. Merchant reads and writes stay scoped to their authenticated Shopify shop. See the [Android app setup and phone acceptance checklist](android-support-app/README.md) and the [mobile API contract](docs/MOBILE_SUPPORT_API.md).
 
+### Several apps in one inbox
+
+Other Shopify apps can send their support chats to this inbox. Set `SUPPORT_PROJECTS` as described in [support projects](docs/support-projects.md).
+
 ### Mobile support configuration
 
 - `SUPPORT_OIDC_ANDROID_CLIENT_ID` is the public/native client at the existing OIDC issuer. Comma-separated client IDs are supported. Register the exact callback URI and enable PKCE S256.

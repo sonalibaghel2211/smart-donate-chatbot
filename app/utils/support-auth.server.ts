@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import * as oidc from "openid-client";
 import prisma from "../db.server";
+import { saveSupportAgent } from "./support-agents.server";
 import {
   allowedSupportAgentEmails,
   getSupportSessionToken,
@@ -58,7 +59,7 @@ function allowedAgentEmails() {
   return allowedSupportAgentEmails(requiredEnvironment("SUPPORT_AGENT_EMAILS"));
 }
 
-export async function beginSupportLogin() {
+export async function beginSupportLogin({ chooseAccount = false } = {}) {
   const config = await getOidcConfiguration();
   const state = oidc.randomState();
   const nonce = oidc.randomNonce();
@@ -82,6 +83,8 @@ export async function beginSupportLogin() {
     nonce,
     code_challenge: pkceChallenge,
     code_challenge_method: "S256",
+    // Without this the provider signs the previous account straight back in.
+    ...(chooseAccount ? { prompt: "login" } : {}),
   });
 
   return { authorizationUrl, state };
@@ -143,22 +146,17 @@ export async function finishSupportLogin(request: Request) {
     typeof claims.email !== "string" ||
     claims.email_verified !== true
   ) {
-    return null;
+    return { problem: "email_not_verified" } as const;
   }
 
   const email = claims.email.trim().toLowerCase();
-  if (!allowedAgentEmails().has(email)) return null;
+  if (!allowedAgentEmails().has(email)) return { problem: "account_not_approved" } as const;
   const name =
     typeof claims.name === "string" && claims.name.trim()
       ? claims.name.trim().slice(0, 191)
       : email;
 
-  const agent = await prisma.supportAgent.upsert({
-    where: { oidcSubject: claims.sub },
-    create: { oidcSubject: claims.sub, email, name },
-    update: { email, name },
-    select: { id: true },
-  });
+  const agent = await prisma.$transaction((tx) => saveSupportAgent(tx, { oidcSubject: claims.sub, email, name }));
   const token = randomToken();
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
   await prisma.supportAgentSession.create({

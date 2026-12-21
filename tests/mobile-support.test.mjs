@@ -7,8 +7,8 @@ import ts from "typescript";
 
 const nativeRequire = createRequire(import.meta.url);
 
-async function load(path, stubs = {}) {
-  const source = await readFile(new URL(`../app/${path}.ts`, import.meta.url), "utf8");
+async function load(path, stubs = {}, extension = "ts") {
+  const source = await readFile(new URL(`../app/${path}.${extension}`, import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   });
@@ -41,8 +41,8 @@ test("approved recipients cover new, assigned, and unassigned events", () => {
 });
 
 test("push notification and data contain only generic content", () => {
-  const result = push.buildSupportPush({ kind: "assigned", conversationId, agentId: agentA.id, shop: "private", message: "private" });
-  assert.deepEqual(result.notification, { title: "Smart Donate Support", body: "New support message" });
+  const result = push.buildSupportPush({ kind: "assigned", conversationId, agentId: agentA.id, shop: "private", message: "private" }, "Another App");
+  assert.deepEqual(result.notification, { title: "Another App", body: "New support message" });
   assert.deepEqual(result.data, { type: "support_message", kind: "assigned", conversationId });
   assert.deepEqual(result.android, {
     priority: "high", ttl: 3_600_000, collapseKey: conversationId,
@@ -54,11 +54,13 @@ test("ID claims require native audience, fresh timestamps, and approved verified
   const now = 1_800_000_000;
   const claim = { sub: "subject", aud: "android", iat: now - 1, exp: now + 20, nonce: "nonce", email: agentA.email, email_verified: true };
   const check = (patch) => helps.mobileAgentClaims({ ...claim, ...patch }, "nonce", ["android"], allowlist, now);
-  assert.equal(check({}).email, agentA.email);
+  assert.equal(check({}).identity.email, agentA.email);
   for (const patch of [
     { aud: "web" }, { aud: ["web", "android"], azp: "web" }, { exp: now },
-    { iat: now - 601 }, { nonce: "wrong" }, { email_verified: "true" }, { email: "removed@example.test" },
-  ]) assert.equal(check(patch), null, JSON.stringify(patch));
+    { iat: now - 601 }, { nonce: "wrong" }, { nonce: "wrong", email: "removed@example.test" },
+  ]) assert.deepEqual(check(patch), { problem: "token_rejected" }, JSON.stringify(patch));
+  assert.deepEqual(check({ email_verified: "true" }), { problem: "email_not_verified" });
+  assert.deepEqual(check({ email: "Removed@example.test" }), { problem: "account_not_approved", email: "removed@example.test" });
 });
 
 async function fixture(t) {
@@ -112,6 +114,7 @@ async function fixture(t) {
     "./support-auth.server": {},
     "./support-auth-helpers": supportAuth,
     "./support-mobile-helpers": helps,
+    "./support-agents.server": {},
   });
   return { auth, tokens, sessions, devices };
 }
@@ -163,4 +166,91 @@ test("registration moves a shared device, and logout preserves the other login",
   await auth.logoutMobileSession(newAccess);
   assert.equal(devices.size, 0);
   assert.equal(sessions.length, 0);
+});
+
+test("one approved email keeps one agent across sign-in methods", async () => {
+  const { saveSupportAgent } = await load("utils/support-agents.server");
+  const rows = [];
+  const find = (where) => rows.find((row) => Object.entries(where).every(([key, value]) => row[key] === value)) ?? null;
+  const tx = { supportAgent: {
+    findUnique: async ({ where }) => find(where),
+    upsert: async ({ where, create, update }) => {
+      const row = find(where);
+      if (row) return Object.assign(row, update);
+      rows.push({ id: `agent-${rows.length + 1}`, ...create });
+      return rows.at(-1);
+    },
+    update: async ({ where, data }) => Object.assign(find(where), data),
+  } };
+  const first = await saveSupportAgent(tx, { oidcSubject: "auth0|1", email: agentA.email, name: "First" });
+  const google = await saveSupportAgent(tx, { oidcSubject: "google-oauth2|1", email: agentA.email, name: "First" });
+  assert.equal(google.id, first.id);
+  assert.equal(rows.length, 1);
+  await saveSupportAgent(tx, { oidcSubject: "google-oauth2|1", email: "renamed@example.test", name: "First" });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].email, "renamed@example.test");
+});
+
+const projects = await load("utils/support-projects");
+const key = `spk_${"k".repeat(43)}`;
+const projectSettings = JSON.stringify([
+  { id: "reviews", name: "Reviews", color: "#1F6FEB", keyHash: hash(key) },
+  { id: "Bad Id", name: "Skipped" },
+  { id: "plain", name: "Plain", color: "red" },
+]);
+
+test("project settings skip bad entries and never expose key hashes", (t) => {
+  t.mock.method(console, "error", () => {});
+  assert.deepEqual(projects.parseSupportProjects("not json").map(({ id }) => id), ["smart-donate"]);
+  const parsed = projects.parseSupportProjects(projectSettings);
+  assert.deepEqual(parsed.map(({ id }) => id), ["smart-donate", "reviews", "plain"]);
+  assert.equal(parsed[2].color, "#5B6470");
+  process.env.SUPPORT_PROJECTS = projectSettings;
+  t.after(() => delete process.env.SUPPORT_PROJECTS);
+  assert.ok(projects.supportProjects().every((project) => !("keyHash" in project)));
+  assert.equal(projects.supportProject("retired").name, "retired");
+});
+
+test("another app can only reach its own conversations with its own key", async (t) => {
+  t.mock.method(console, "error", () => {});
+  process.env.SUPPORT_PROJECTS = projectSettings;
+  t.after(() => delete process.env.SUPPORT_PROJECTS);
+  const connect = await load("utils/support-connect.server", {
+    "./chat-request.server": await load("utils/chat-request.server"),
+    "./rate-limit.server": await load("utils/rate-limit.server"),
+    "./support-projects": projects,
+  });
+  const queries = [];
+  const pushes = [];
+  let open = true;
+  const db = {
+    $transaction: async (work) => work(db),
+    chatConversation: {
+      create: async ({ data }) => { queries.push(data); return { id: conversationId }; },
+      updateMany: async ({ where }) => { queries.push(where); return { count: open ? 1 : 0 }; },
+      deleteMany: async ({ where }) => { queries.push(where); return { count: 2 }; },
+    },
+    chatMessage: { create: async ({ data }) => ({ id: "m", createdAt: data.createdAt, conversation: { status: "WAITING_FOR_AGENT" } }) },
+  };
+  const { action } = await load("routes/api.support.connect.conversations", {
+    "../db.server": { default: db },
+    "../utils/chatbot-support": await load("utils/chatbot-support"),
+    "../utils/support-connect.server": connect,
+    "../utils/support-push.server": { queueSupportPush: (event) => pushes.push(event) },
+  }, "tsx");
+  const call = (body, { method = "POST", bearer = key } = {}) => action({ request: new Request("https://app.example/x", {
+    method, headers: { authorization: `Bearer ${bearer}` }, body: JSON.stringify(body),
+  }) });
+  const shop = "alpha.myshopify.com";
+  assert.equal((await call({ shop, message: "Hi" }, { bearer: `spk_${"x".repeat(43)}` })).status, 401);
+  assert.equal((await call({ shop: "evil.example", message: "Hi" })).status, 400);
+  assert.equal((await call({ shop, message: " " })).status, 400);
+  assert.equal(queries.length, 0);
+  assert.equal((await call({ shop, message: "Hi", project: "smart-donate" })).status, 201);
+  assert.equal((await call({ shop, message: "More", conversationId })).status, 200);
+  open = false;
+  assert.equal((await call({ shop, message: "Late", conversationId })).status, 409);
+  assert.deepEqual(await (await call({ shop }, { method: "DELETE" })).json(), { deleted: 2 });
+  assert.ok(queries.every((query) => query.project === "reviews" && query.shop === shop));
+  assert.deepEqual(pushes.map(({ kind }) => kind), ["new_request", "customer_message"]);
 });

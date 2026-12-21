@@ -15,6 +15,7 @@ import com.galaxyweblinks.smartdonate.support.data.auth.SignInStep
 import com.galaxyweblinks.smartdonate.support.data.auth.SupportAuthenticator
 import com.galaxyweblinks.smartdonate.support.data.auth.TokenStore
 import com.galaxyweblinks.smartdonate.support.data.auth.signInError
+import com.galaxyweblinks.smartdonate.support.data.diagnostics.redact
 import com.galaxyweblinks.smartdonate.support.navigation.NotificationViewModel
 import com.galaxyweblinks.smartdonate.support.push.NotificationIntents
 import com.galaxyweblinks.smartdonate.support.push.PendingPushRegistration
@@ -55,19 +56,63 @@ class SupportAppTest {
 
     @Test fun signInErrorsIdentifyTheFailedStepWithoutDisplayingDetails() {
         val backendError = HttpException(Response.error<Unit>(500, "private server details".toResponseBody()))
-        assertEquals(
-            "The support server ran into a problem completing sign-in (HTTP 500).",
+        val shown = listOf(
             signInError(backendError, SignInStep.SupportServer),
-        )
-        assertEquals(
-            SignInStep.Token.message,
             signInError(SignInFailure(SignInStep.Token, IllegalStateException("private provider details")), SignInStep.Callback),
+            signInError(SignInFailure(SignInStep.SecureStorage, IllegalStateException("private device details")), SignInStep.SupportServer),
         )
         assertEquals(
-            SignInStep.SecureStorage.message,
-            signInError(SignInFailure(SignInStep.SecureStorage, IllegalStateException("private device details")),
-                SignInStep.SupportServer),
+            listOf("The support server has a problem", SignInStep.Token.message, SignInStep.SecureStorage.message),
+            shown.map { it.title },
         )
+        assertTrue(shown.none { "private" in it.toString() })
+    }
+
+    @Test fun refusedAccountIsNamedOnScreenButNotInTheLog() {
+        val body = """{"error":"x","code":"account_not_approved","reference":"ab12cd34","email":"me@example.test"}"""
+        val shown = signInError(HttpException(Response.error<Unit>(403, body.toResponseBody())), SignInStep.SupportServer)
+        assertEquals("This account isn't on the support team", shown.title)
+        assertTrue(shown.detail.startsWith("me@example.test"))
+        assertEquals("ab12cd34", shown.reference)
+        assertFalse("me@example.test" in shown.log)
+        // The server that is live today sends 401 without a reason.
+        val old = signInError(HttpException(Response.error<Unit>(401, "{}".toResponseBody())), SignInStep.SupportServer)
+        assertEquals("This account was not accepted", old.title)
+    }
+
+    @Test fun takingOverAssignsTheChatToThisAgent() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json")
+                .setBody("""{"status":"WAITING_FOR_AGENT","assignedAgentId":"mine"}"""))
+            server.start()
+            val api = Retrofit.Builder().baseUrl(server.url("/"))
+                .addConverterFactory(Json.asConverterFactory("application/json".toMediaType())).build()
+                .create(com.galaxyweblinks.smartdonate.support.data.api.SupportApi::class.java)
+            com.galaxyweblinks.smartdonate.support.data.support.SupportRepository(api).takeOver(conversationId)
+            // Naming no agent matters: a null agent would clear the assignment instead.
+            assertEquals("""{"action":"assign","conversationId":"$conversationId"}""", server.takeRequest().body.readUtf8())
+        }
+    }
+
+    @Test fun debugLogHidesPrivateValues() {
+        val line = redact("GET /api/support/conversations/$conversationId for agent@example.test with ${"k".repeat(43)}")
+        assertEquals("GET /api/support/conversations/b652368f… for [email] with [hidden]", line)
+    }
+
+    @Test fun lostConnectionKeepsTheSavedSignIn() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(503))
+            server.enqueue(session("new"))
+            server.start()
+            val store = MemoryStore("saved")
+            val auth = auth(server, store)
+            auth.restore()
+            assertEquals(AuthState.Unreachable, auth.state.value)
+            assertEquals("saved", store.token)
+            auth.restore()
+            assertTrue(auth.state.value is AuthState.SignedIn)
+            assertEquals("new-refresh", store.token)
+        }
     }
 
     @Test fun parallelUnauthorizedRequestsShareOneRefresh() = runBlocking {
@@ -121,7 +166,7 @@ class SupportAppTest {
             assertEquals(3, server.requestCount)
             assertNull(store.token)
             assertNull(auth.accessToken())
-            assertEquals(AuthState.SignedOut, auth.state.value)
+            assertTrue((auth.state.value as AuthState.SignedOut).notice!!.startsWith("Your session ended"))
         }
     }
 

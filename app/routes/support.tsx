@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import type { LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
 import { SupportReplyAssist } from "../components/SupportReplyAssist";
@@ -12,9 +12,16 @@ type ConversationStatus =
   | "ACTIVE_HUMAN_SUPPORT"
   | "CLOSED";
 
+interface Project {
+  id: string;
+  name: string;
+  color: string;
+}
+
 interface ConversationSummary {
   id: string;
   shop: string;
+  project: Project;
   status: ConversationStatus;
   assignedAgent: { id: string; name: string; email: string } | null;
   updatedAt: string;
@@ -41,6 +48,23 @@ function mergeConversationMessages(...groups: ConversationMessage[][]) {
     (left, right) =>
       new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime() ||
       left.id.localeCompare(right.id),
+  );
+}
+
+const PROJECT_STORAGE_KEY = "support-project";
+
+const LOGIN_ERRORS: Record<string, string> = {
+  account_not_approved:
+    "This account is not on the support team list. Use a different account, or ask your administrator to add your email.",
+  email_not_verified:
+    "This account's email address is not verified. Verify it, or use a different account.",
+};
+
+function ProjectTag({ project }: { project: Project }) {
+  return (
+    <span className="support-project-tag" style={{ "--project": project.color } as CSSProperties}>
+      {project.name}
+    </span>
   );
 }
 
@@ -105,6 +129,25 @@ export default function SupportDashboard() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
+  const [projects, setProjects] = useState<(Project & { waiting: number })[]>([]);
+  const [projectFilter, setProjectFilter] = useState("");
+
+  useEffect(() => {
+    try {
+      setProjectFilter(window.localStorage.getItem(PROJECT_STORAGE_KEY) ?? "");
+    } catch {
+      // The inbox still works when the browser blocks storage.
+    }
+  }, []);
+
+  const chooseProject = (id: string) => {
+    setProjectFilter(id);
+    try {
+      window.localStorage.setItem(PROJECT_STORAGE_KEY, id);
+    } catch {
+      // The choice then lasts until the page is closed.
+    }
+  };
 
   useEffect(() => {
     if (!agent) return;
@@ -114,10 +157,14 @@ export default function SupportDashboard() {
         const result = await fetchJson<{
           conversations: ConversationSummary[];
           agents: AgentOption[];
-        }>(`/api/support/conversations?${new URLSearchParams({ q: query, status: filter, priority: priorityFilter })}`);
+          projects: (Project & { waiting: number })[];
+        }>(`/api/support/conversations?${new URLSearchParams({ q: query, status: filter, priority: priorityFilter, project: projectFilter })}`);
         if (!active) return;
         setConversations(result.conversations);
         setAgents(result.agents);
+        setProjects(result.projects);
+        // A project can be removed after it was saved as this browser's choice.
+        if (projectFilter && !result.projects.some(({ id }) => id === projectFilter)) setProjectFilter("");
       } catch (refreshError) {
         if (active) {
           setError(
@@ -141,7 +188,7 @@ export default function SupportDashboard() {
       events.close();
       window.clearInterval(reconciliation);
     };
-  }, [agent, query, filter, priorityFilter]);
+  }, [agent, query, filter, priorityFilter, projectFilter]);
 
   useEffect(() => {
     olderMessagesRef.current = [];
@@ -308,7 +355,7 @@ export default function SupportDashboard() {
         setHistoryCursor(result.conversation.nextCursor);
       }
       const list = await fetchJson<{ conversations: ConversationSummary[] }>(
-        "/api/support/conversations",
+        `/api/support/conversations?${new URLSearchParams({ q: query, status: filter, priority: priorityFilter, project: projectFilter })}`,
       );
       setConversations(list.conversations);
     } catch (updateError) {
@@ -330,17 +377,18 @@ export default function SupportDashboard() {
   if (!agent) {
     return (
       <main className="support-login">
-        <h1>Smart Donate Support</h1>
+        <h1>Support inbox</h1>
         <p>Sign in with your approved support account to open the inbox.</p>
         {loginError && (
           <p role="alert" className="support-error">
-            {loginError === "access_denied"
-              ? "Your account is not authorized for support."
-              : "Sign-in could not be completed. Please try again."}
+            {LOGIN_ERRORS[loginError] ?? "Sign-in could not be completed. Please try again."}
           </p>
         )}
         <a className="support-primary-button" href="/api/support/auth/login">
           Sign in with your organization
+        </a>
+        <a className="support-secondary-link" href="/api/support/auth/login?switch=1">
+          Use a different account
         </a>
       </main>
     );
@@ -360,6 +408,22 @@ export default function SupportDashboard() {
       <div className="support-layout">
         <aside className="support-list" aria-label="Conversations">
           <h2>Conversations</h2>
+          {projects.length > 1 && (
+            <div className="support-projects" role="group" aria-label="Project">
+              {[{ id: "", name: "All", color: "#202223", waiting: projects.reduce((sum, item) => sum + item.waiting, 0) }, ...projects].map((project) => (
+                <button
+                  type="button"
+                  key={project.id}
+                  aria-pressed={projectFilter === project.id}
+                  style={{ "--project": project.color } as CSSProperties}
+                  onClick={() => chooseProject(project.id)}
+                >
+                  {project.name}
+                  {project.waiting > 0 && <b aria-label={`${project.waiting} waiting`}>{project.waiting}</b>}
+                </button>
+              ))}
+            </div>
+          )}
           <input aria-label="Search conversations" placeholder="Search store or message" value={query} maxLength={100} onChange={e => setQuery(e.target.value)} />
           <select aria-label="Status filter" value={filter} onChange={e => setFilter(e.target.value)}>
             <option value="">All statuses</option><option value="ACTIVE_HUMAN_SUPPORT">Open</option>
@@ -385,6 +449,7 @@ export default function SupportDashboard() {
               </span>
               <span>{conversation.lastMessage?.text || "No messages"}</span>
               <small>
+                <ProjectTag project={conversation.project} />{" "}
                 {conversation.priority} · {conversation.overdue ? "Reply overdue · " : ""}{conversation.status.replaceAll("_", " ")}
                 {conversation.assignedAgent
                   ? ` · ${conversation.assignedAgent.name}`
@@ -403,7 +468,7 @@ export default function SupportDashboard() {
               <header className="support-thread-header">
                 <div>
                   <h2>{selected.shop}</h2>
-                  <p>{status.replaceAll("_", " ")}</p>
+                  <p><ProjectTag project={selected.project} /> {status.replaceAll("_", " ")}</p>
                 </div>
                 <label>
                   Assigned to

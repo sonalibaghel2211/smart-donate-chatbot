@@ -29,8 +29,8 @@ android {
         applicationId = supportApplicationId
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 4
+        versionName = "2.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -52,6 +52,7 @@ android {
                 buildConfigField("String", "BASE_URL", quoted(base.trimEnd('/') + "/"))
                 buildConfigField("String", "OIDC_ISSUER", quoted(issuer))
                 buildConfigField("String", "OIDC_CLIENT_ID", quoted(setting("$prefix.oidcClientId").orEmpty()))
+                buildConfigField("String", "OIDC_GOOGLE_CONNECTION", quoted(setting("$prefix.oidcGoogleConnection") ?: "google-oauth2"))
                 buildConfigField("String", "OIDC_REDIRECT_URI", quoted(redirectUri))
             }
         }
@@ -79,6 +80,7 @@ android {
         compose = true
         buildConfig = true
     }
+    testOptions.unitTests.isIncludeAndroidResources = true
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -117,12 +119,16 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
     implementation(libs.appauth)
+    implementation(libs.browser)
     implementation(libs.tink)
 
     testImplementation(libs.junit)
     testImplementation(libs.mockwebserver)
     testImplementation(libs.coroutines.test)
     testImplementation(libs.turbine)
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.test)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.test)
     androidTestImplementation(libs.androidx.runner)

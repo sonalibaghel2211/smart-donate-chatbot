@@ -13,9 +13,9 @@ export function isSupportPushRecipient(agent: { id: string; email: string }, all
   return (recipientId === null || agent.id === recipientId) && allowlist.has(agent.email.trim().toLowerCase());
 }
 
-export function buildSupportPush(event: SupportPushEvent): Omit<MulticastMessage, "tokens"> {
+export function buildSupportPush(event: SupportPushEvent, projectName: string): Omit<MulticastMessage, "tokens"> {
   return {
-    notification: { title: "Smart Donate Support", body: event.kind === "priority" ? "High-priority support conversation" : event.kind === "unanswered" ? "A customer is still waiting for a reply" : "New support message" },
+    notification: { title: projectName, body: event.kind === "priority" ? "High-priority support conversation" : event.kind === "unanswered" ? "A customer is still waiting for a reply" : "New support message" },
     data: { type: "support_message", conversationId: event.conversationId, kind: event.kind },
     android: {
       priority: "high", ttl: 3_600_000, collapseKey: event.conversationId,

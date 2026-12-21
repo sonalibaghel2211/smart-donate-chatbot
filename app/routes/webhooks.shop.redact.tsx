@@ -1,6 +1,7 @@
 import type { ActionFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
+import { DEFAULT_PROJECT_ID } from "../utils/support-projects";
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { shop, topic } = await authenticate.webhook(request);
@@ -33,7 +34,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       await tx.billingAttemptLog.deleteMany({ where: { shop } });
       await tx.webhookProcessingLock.deleteMany({ where: { shop } });
       await tx.backgroundJob.deleteMany({ where: { shop } });
-      await tx.chatConversation.deleteMany({ where: { shop } });
+      await tx.chatConversation.deleteMany({ where: { shop, project: DEFAULT_PROJECT_ID } });
       await tx.chatbotRateLimit.deleteMany({ where: { shop } });
 
       // Deletes associated Donation rows via onDelete: Cascade.

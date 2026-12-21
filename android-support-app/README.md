@@ -1,6 +1,6 @@
-# Smart Donate Support for Android
+# Support Inbox for Android
 
-The app is for approved support agents. It uses the same inbox and conversations as the Smart Donate support website. See the [mobile API contract](../docs/MOBILE_SUPPORT_API.md).
+The app is for approved support agents. It uses the same inbox and conversations as the support website, for [every project](../docs/support-projects.md). See the [mobile API contract](../docs/MOBILE_SUPPORT_API.md).
 
 ## Build locally
 
@@ -11,6 +11,12 @@ Use JDK 17 and install the Android SDK Platform 37.0, Build Tools 36.0.0, and Pl
 ./gradlew assembleStagingDebug
 adb install -r app/build/outputs/apk/staging/debug/app-staging-debug.apk
 ```
+
+The unit tests also draw every screen and save the pictures in `app/build/screens`.
+
+## Find out why something failed
+
+Open **Debug log** from the sign-in page or Settings, then share it. It lists sign-in steps, server calls with their status, live updates and alerts, and keeps the last 400 lines on the phone. Emails, messages and tokens are left out. A refused sign-in shows a reference that also appears in the server log.
 
 With an Android device or emulator connected, run the Compose tests with `./gradlew connectedStagingDebugAndroidTest`.
 
@@ -32,6 +38,7 @@ Set these properties in the ignored `local.properties` file. Gradle properties c
 | `support.staging.baseUrl` | HTTPS origin of the staging Smart Donate server, with a trailing slash |
 | `support.staging.oidcIssuer` | HTTPS issuer URL used by the staging web inbox |
 | `support.staging.oidcClientId` | Public native client ID registered at that issuer |
+| `support.staging.oidcGoogleConnection` | Optional Auth0 name of the Google connection. Defaults to `google-oauth2` |
 | `support.staging.redirectScheme` | Registered Android callback scheme |
 | `support.staging.redirectUri` | Optional full redirect URI. Defaults to the configured scheme followed by `:/oauth2redirect` |
 | `SUPPORT_SIGNING_STORE_FILE` | Absolute path to your release keystore |
@@ -44,7 +51,7 @@ The signing settings can also be provided as environment variables. For Play App
 ## Verify a real staging phone
 
 - Install the staging build and sign in as an approved agent. Allow notifications and put the app in the background or lock the screen.
-- In the staging merchant widget, choose **Report a problem**, enter the details, and select **Send report**. On versions with **Talk to a human**, use that action and send a message. Check for **Smart Donate Support — New support message** with no merchant details showing.
+- In the staging merchant widget, choose **Report a problem**, enter the details, and select **Send report**. On versions with **Talk to a human**, use that action and send a message. Check for **Smart Donate — New support message** with no merchant details showing.
 - Tap the alert from a cold start and again with the app already open. Confirm the conversation opens and loads the message. Also test selecting an alert while signed out and completing sign-in.
 - Reply from Android and verify the reply in the merchant widget. After at least 30 seconds, send a follow-up with two agents signed in and verify only the assigned agent receives the alert.
 - Sign out on one device, wait out the throttle window, and verify later messages do not alert that device.

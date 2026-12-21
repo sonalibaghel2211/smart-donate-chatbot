@@ -8,9 +8,9 @@ import {
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   try {
     const session = await finishSupportLogin(request);
-    if (!session) {
+    if (!session || "problem" in session) {
       const headers = new Headers({
-        Location: "/support?error=access_denied",
+        Location: `/support?error=${session?.problem ?? "authentication_failed"}`,
         "Cache-Control": "no-store",
       });
       headers.append("Set-Cookie", clearSupportAuthStateCookie());

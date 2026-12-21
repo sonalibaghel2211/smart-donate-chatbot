@@ -8,6 +8,7 @@ import com.galaxyweblinks.smartdonate.support.data.api.DeviceToken
 import com.galaxyweblinks.smartdonate.support.data.api.SupportApi
 import com.galaxyweblinks.smartdonate.support.data.auth.AuthRepository
 import com.galaxyweblinks.smartdonate.support.data.auth.AuthState
+import com.galaxyweblinks.smartdonate.support.data.diagnostics.DiagnosticsLog
 import com.galaxyweblinks.smartdonate.support.di.ApplicationScope
 import com.google.android.gms.tasks.Task
 import com.google.firebase.FirebaseApp
@@ -66,6 +67,7 @@ class PushRegistrar @Inject constructor(
     private val auth: AuthRepository,
     private val api: SupportApi,
     private val source: PushTokenSource,
+    private val log: DiagnosticsLog,
     @ApplicationScope private val scope: CoroutineScope,
 ) {
     private val pending = PendingPushRegistration()
@@ -74,7 +76,11 @@ class PushRegistrar @Inject constructor(
     fun start() {
         scope.launch {
             agentIds.collectLatest { agent ->
-                if (agent == null || !source.available) return@collectLatest
+                if (agent == null) return@collectLatest
+                if (!source.available) {
+                    log.add("PUSH", "Alerts are not set up in this build")
+                    return@collectLatest
+                }
                 retry { source.get()?.let(::tokenChanged); true }
             }
         }
@@ -90,6 +96,7 @@ class PushRegistrar @Inject constructor(
                 val previous = registered?.takeIf { it.first == agent }?.second
                 retry {
                     val response = api.register(DeviceRegistration(token, BuildConfig.VERSION_NAME, Build.MODEL.take(191)))
+                    log.add("PUSH", if (response.isSuccessful) "Phone registered for alerts" else "Alert registration refused: HTTP ${response.code()}")
                     if (!response.isSuccessful) return@retry response.code() in 400..499 && response.code() != 429
                     if (previous != null) api.unregister(DeviceToken(previous))
                     registered = request
@@ -115,8 +122,9 @@ class PushRegistrar @Inject constructor(
                 if (attempt()) return
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 // Retry transport errors without logging device tokens.
+                log.add("PUSH", "Alert setup failed: ${error.javaClass.simpleName}. Retrying.")
             }
             delay(wait)
             wait = (wait * 2).coerceAtMost(60_000L)

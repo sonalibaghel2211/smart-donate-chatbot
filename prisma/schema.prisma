@@ -444,6 +444,7 @@ model BackgroundJob {
 model ChatConversation {
   id                    String                    @id @default(uuid())
   shop                  String
+  project               String                    @default("smart-donate") @db.VarChar(40)
   status                String                    @default("AI")
   priority              String                    @default("NORMAL")
   lastUnansweredAlertAt DateTime?
@@ -464,6 +465,7 @@ model ChatConversation {
   @@index([shop, expiresAt])
   @@index([expiresAt])
   @@index([status, assignedAgentId, updatedAt])
+  @@index([project, status, updatedAt])
 }
 
 model ChatMessage {

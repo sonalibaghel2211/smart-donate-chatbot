@@ -29,10 +29,19 @@ export function readRequestCookie(request: Request, name: string) {
   return cookie?.slice(name.length + 1) || null;
 }
 
-export function isSameOriginSupportRequest(request: Request) {
+export function isSameOriginSupportRequest(request: Request, publicUrl?: string) {
   if (getSupportBearerToken(request) !== null) return true;
   const origin = request.headers.get("origin");
-  return Boolean(origin && origin === new URL(request.url).origin);
+  if (!origin) return false;
+  try {
+    // Railway terminates TLS before forwarding requests to the app. Use the
+    // configured public origin when present, without trusting forwarded headers.
+    const expected = new URL(publicUrl || request.url);
+    if (expected.protocol !== "https:" && !(expected.protocol === "http:" && expected.hostname === "localhost")) return false;
+    return origin === expected.origin;
+  } catch {
+    return false;
+  }
 }
 
 export function getSupportBearerToken(request: Request) {

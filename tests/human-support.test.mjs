@@ -887,6 +887,13 @@ test("agent assignment and status authorization helpers reject cross-origin cook
   assert.equal(auth.isSameOriginSupportRequest(sameOrigin), true);
   assert.equal(auth.isSameOriginSupportRequest(crossOrigin), false);
   assert.equal(auth.isSameOriginSupportRequest(bearerRequest), true);
+  const proxiedRequest = new Request("http://railway.internal/api/support/conversations", {
+    headers: { Origin: "https://app.example" },
+  });
+  assert.equal(auth.isSameOriginSupportRequest(proxiedRequest, "https://app.example"), true);
+  assert.equal(auth.isSameOriginSupportRequest(proxiedRequest, "https://other.example"), false);
+  assert.equal(auth.isSameOriginSupportRequest(crossOrigin, "https://app.example"), false);
+  assert.equal(auth.isSameOriginSupportRequest(proxiedRequest, "invalid URL"), false);
 });
 
 test("SSE event fingerprints detect new messages within the same timestamp", async () => {

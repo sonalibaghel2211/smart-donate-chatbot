@@ -38,6 +38,8 @@ data class InboxItem(
     val updatedAt: String,
     val lastMessage: MessagePreview?,
     val unread: Boolean,
+    val priority: String = "NORMAL",
+    val overdue: Boolean = false,
 )
 
 @Serializable
@@ -62,6 +64,22 @@ data class Conversation(
 @Serializable data class ConversationAction(val action: String, val conversationId: String, val status: Status? = null)
 @Serializable data class ConversationActionResponse(val status: Status, val assignedAgentId: String?)
 @Serializable data class SupportEvent(val conversationIds: List<String>)
+@Serializable data class SavedReply(val id: String, val title: String, val text: String)
+@Serializable data class NoteAuthor(val name: String)
+@Serializable data class InternalNote(val id: String, val text: String, val agent: NoteAuthor)
+@Serializable data class HistoryMessage(val content: String)
+@Serializable data class HistoryItem(val id: String, val status: String, val updatedAt: String, val messages: List<HistoryMessage>)
+@Serializable data class WorkspaceConversation(val shop: String, val priority: String)
+@Serializable data class SupportWorkspaceData(
+    val conversation: WorkspaceConversation? = null,
+    val notes: List<InternalNote> = emptyList(),
+    val history: List<HistoryItem> = emptyList(),
+    val replies: List<SavedReply> = emptyList(),
+)
+@Serializable data class WorkspaceAction(
+    val action: String, val conversationId: String,
+    val text: String? = null, val title: String? = null, val id: String? = null, val priority: String? = null,
+)
 
 @Serializable data class ExchangeRequest(val idToken: String, val nonce: String, val deviceName: String? = null)
 @Serializable data class RefreshRequest(val refreshToken: String)
@@ -88,6 +106,11 @@ interface AuthApi {
 }
 
 interface SupportApi {
+    @GET("api/support/workspace")
+    suspend fun workspace(@Query("conversationId") id: String): SupportWorkspaceData
+
+    @POST("api/support/workspace")
+    suspend fun workspaceAction(@Body action: WorkspaceAction): Response<Unit>
     @GET("api/support/suggestions")
     suspend fun suggestions(@Query("conversationId") id: String): ReplySuggestions
 
@@ -95,7 +118,7 @@ interface SupportApi {
     suspend fun correct(@Body request: CorrectionRequest): CorrectionResponse
 
     @GET("api/support/conversations")
-    suspend fun inbox(): InboxResponse
+    suspend fun inbox(@Query("q") query: String = "", @Query("priority") priority: String = "", @Query("status") status: String = ""): InboxResponse
 
     @GET("api/support/conversations/{id}")
     suspend fun conversation(@Path("id") id: String, @Query("before") before: String? = null): ConversationResponse

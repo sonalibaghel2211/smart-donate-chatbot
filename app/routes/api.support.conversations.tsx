@@ -15,9 +15,18 @@ const SUPPORT_STATUSES = [
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const agent = await requireSupportAgent(request);
+  const params = new URL(request.url).searchParams;
+  const query = (params.get("q") ?? "").trim().slice(0, 100);
+  const status = params.get("status");
+  const priority = params.get("priority");
   const conversations = await prisma.chatConversation.findMany({
     where: {
-      status: { in: SUPPORT_STATUSES },
+      status: { in: SUPPORT_STATUSES.includes(status as typeof SUPPORT_STATUSES[number]) ? [status!] : SUPPORT_STATUSES },
+      ...(["URGENT", "HIGH", "NORMAL", "LOW"].includes(priority ?? "") ? { priority: priority! } : {}),
+      ...(query ? { OR: [
+        { shop: { contains: query } },
+        { messages: { some: { role: "user", content: { contains: query } } } },
+      ] } : {}),
       expiresAt: { gt: new Date() },
     },
     orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
@@ -47,6 +56,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
         id: conversation.id,
         shop: conversation.shop,
         status: conversation.status,
+        priority: conversation.priority,
+        awaitingReply: conversation.status !== "CLOSED" && !!conversation.lastCustomerMessageAt &&
+          (!conversation.lastAgentMessageAt || conversation.lastCustomerMessageAt > conversation.lastAgentMessageAt),
+        overdue: conversation.status !== "CLOSED" && !!conversation.lastCustomerMessageAt &&
+          (!conversation.lastAgentMessageAt || conversation.lastCustomerMessageAt > conversation.lastAgentMessageAt) &&
+          Date.now() - conversation.lastCustomerMessageAt.getTime() >= 15 * 60_000,
         assignedAgent: conversation.assignedAgent,
         updatedAt: conversation.updatedAt,
         lastMessage: conversation.messages[0]

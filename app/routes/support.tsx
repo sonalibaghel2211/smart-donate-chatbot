@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
 import { SupportReplyAssist } from "../components/SupportReplyAssist";
+import { SupportWorkspace } from "../components/SupportWorkspace";
 import { getSupportAgent } from "../utils/support-auth.server";
 import styles from "../styles/support.css?url";
 
@@ -19,6 +20,8 @@ interface ConversationSummary {
   updatedAt: string;
   lastMessage: { role: string; text: string; createdAt: string } | null;
   unread: boolean;
+  priority: string;
+  overdue: boolean;
 }
 
 interface ConversationMessage {
@@ -99,6 +102,10 @@ export default function SupportDashboard() {
   const [reply, setReply] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("");
+  const [priorityFilter, setPriorityFilter] = useState("");
+  const [historySelection, setHistorySelection] = useState<ConversationSummary | null>(null);
 
   useEffect(() => {
     if (!agent) return;
@@ -108,7 +115,7 @@ export default function SupportDashboard() {
         const result = await fetchJson<{
           conversations: ConversationSummary[];
           agents: AgentOption[];
-        }>("/api/support/conversations");
+        }>(`/api/support/conversations?${new URLSearchParams({ q: query, status: filter, priority: priorityFilter })}`);
         if (!active) return;
         setConversations(result.conversations);
         setAgents(result.agents);
@@ -135,7 +142,7 @@ export default function SupportDashboard() {
       events.close();
       window.clearInterval(reconciliation);
     };
-  }, [agent]);
+  }, [agent, query, filter, priorityFilter]);
 
   useEffect(() => {
     olderMessagesRef.current = [];
@@ -340,7 +347,8 @@ export default function SupportDashboard() {
     );
   }
 
-  const selected = conversations.find((item) => item.id === selectedId);
+  const selected = conversations.find((item) => item.id === selectedId) ??
+    (historySelection?.id === selectedId ? historySelection : undefined);
 
   return (
     <main className="support-app">
@@ -354,6 +362,15 @@ export default function SupportDashboard() {
       <div className="support-layout">
         <aside className="support-list" aria-label="Conversations">
           <h2>Conversations</h2>
+          <input aria-label="Search conversations" placeholder="Search store or message" value={query} maxLength={100} onChange={e => setQuery(e.target.value)} />
+          <select aria-label="Status filter" value={filter} onChange={e => setFilter(e.target.value)}>
+            <option value="">All statuses</option><option value="ACTIVE_HUMAN_SUPPORT">Open</option>
+            <option value="WAITING_FOR_AGENT">Pending</option><option value="CLOSED">Resolved</option>
+          </select>
+          <select aria-label="Priority filter" value={priorityFilter} onChange={e => setPriorityFilter(e.target.value)}>
+            <option value="">All priorities</option>
+            {["URGENT", "HIGH", "NORMAL", "LOW"].map(p => <option key={p}>{p}</option>)}
+          </select>
           {conversations.length === 0 && (
             <p className="support-muted">No human-support conversations yet.</p>
           )}
@@ -370,7 +387,7 @@ export default function SupportDashboard() {
               </span>
               <span>{conversation.lastMessage?.text || "No messages"}</span>
               <small>
-                {conversation.status.replaceAll("_", " ")}
+                {conversation.priority} · {conversation.overdue ? "Reply overdue · " : ""}{conversation.status.replaceAll("_", " ")}
                 {conversation.assignedAgent
                   ? ` · ${conversation.assignedAgent.name}`
                   : " · Unassigned"}
@@ -451,6 +468,17 @@ export default function SupportDashboard() {
                   </article>
                 ))}
               </div>
+              <SupportWorkspace key={selected.id} conversationId={selected.id} onHistory={id => {
+                if (reply.trim() && !window.confirm("Discard your current draft?")) return;
+                void fetchJson<{ conversation: { id: string; shop: string; status: ConversationStatus; assignedAgent: ConversationSummary["assignedAgent"] } }>(
+                  `/api/support/conversations/${encodeURIComponent(id)}`,
+                ).then(({ conversation }) => {
+                  setHistorySelection({ ...conversation, updatedAt: new Date().toISOString(), lastMessage: null, unread: false, priority: "NORMAL", overdue: false });
+                  setReply(""); setSelectedId(id);
+                }).catch(() => setError("Could not open that conversation."));
+              }} onReply={text => {
+                if (!reply.trim() || window.confirm("Replace your current draft?")) setReply(text);
+              }} />
               {status !== "CLOSED" ? (
                 <form className="support-reply" onSubmit={submitReply}>
                   <textarea

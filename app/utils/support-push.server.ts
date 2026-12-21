@@ -13,29 +13,37 @@ function getMessagingClient() {
       console.info("[support-push] Notifications are disabled or credentials are missing.");
       return null;
     }
+    let stage = "credential JSON parsing";
     try {
       const value = credentials.startsWith("{") ? credentials : Buffer.from(credentials, "base64").toString("utf8");
+      const account = JSON.parse(value);
+      if (account.type !== "service_account" || !account.project_id || !account.client_email || !account.private_key) {
+        console.error("[support-push] Firebase service account fields are missing or invalid.");
+        return null;
+      }
+      stage = "SDK import";
       const { cert, initializeApp } = await import("firebase-admin/app");
       const { getMessaging } = await import("firebase-admin/messaging");
-      return getMessaging(initializeApp({ credential: cert(JSON.parse(value)) }, "support-push"));
+      stage = "service account initialization";
+      return getMessaging(initializeApp({ credential: cert(account) }, "support-push"));
     } catch {
-      console.error("[support-push] Could not initialize Firebase.");
+      console.error(`[support-push] Firebase failed during ${stage}.`);
       return null;
     }
   })();
   return messaging;
 }
 
-async function sendSupportPush(event: SupportPushEvent) {
+export async function sendSupportPush(event: SupportPushEvent) {
   const client = await getMessagingClient();
-  if (!client) return;
+  if (!client) return false;
 
   let assignedAgentId = null;
-  if (event.kind === "customer_message") {
+  if (event.kind === "customer_message" || event.kind === "priority" || event.kind === "unanswered") {
     const conversation = await prisma.chatConversation.findUnique({
       where: { id: event.conversationId }, select: { assignedAgentId: true },
     });
-    if (!conversation) return;
+    if (!conversation) return false;
     assignedAgentId = conversation.assignedAgentId;
   }
 
@@ -50,26 +58,30 @@ async function sendSupportPush(event: SupportPushEvent) {
   });
 
   const now = Date.now();
+  const notificationKey = (agentId: string) =>
+    `${event.conversationId}:${agentId}:${event.kind}`;
   for (const [key, until] of recentlyNotified) {
     if (until <= now) recentlyNotified.delete(key);
   }
   const recipients = devices.filter(({ agent }) =>
-    isSupportPushRecipient(agent, allowlist, recipientId) && !recentlyNotified.has(`${event.conversationId}:${agent.id}`),
+    isSupportPushRecipient(agent, allowlist, recipientId) && !recentlyNotified.has(notificationKey(agent.id)),
   );
   if (recipients.length === 0) {
     console.info(`[support-push] No eligible devices for ${event.kind}.`, {
       devicesFound: devices.length,
       assigned: recipientId !== null,
     });
-    return;
+    return false;
   }
-  for (const { agentId } of recipients) recentlyNotified.set(`${event.conversationId}:${agentId}`, now + 30_000);
+  for (const { agentId } of recipients) recentlyNotified.set(notificationKey(agentId), now + 30_000);
 
   const message = buildSupportPush(event);
+  let delivered = false;
   for (let index = 0; index < recipients.length; index += 500) {
     const batch = recipients.slice(index, index + 500);
     try {
       const result = await client.sendEachForMulticast({ ...message, tokens: batch.map(({ fcmToken }) => fcmToken) });
+      if (result.successCount > 0) delivered = true;
       console.info(`[support-push] FCM result for ${event.kind}.`, {
         successCount: result.successCount,
         failureCount: result.failureCount,
@@ -92,6 +104,7 @@ async function sendSupportPush(event: SupportPushEvent) {
       console.error("[support-push] Could not finish sending a notification batch.");
     }
   }
+  return delivered;
 }
 
 export function queueSupportPush(event: SupportPushEvent) {

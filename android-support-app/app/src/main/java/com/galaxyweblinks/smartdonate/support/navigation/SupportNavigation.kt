@@ -146,6 +146,7 @@ fun SupportNavigation(
                     onOpen = { id -> nav.navigate("conversation/$id") { launchSingleTop = true } },
                     onAssignedElsewhere = { scope.launch { snackbars.showSnackbar("This conversation is assigned to another agent.") } },
                     onSettings = { nav.navigate("settings") { launchSingleTop = true } },
+                    onQuery = inbox::setQuery, onPriority = inbox::setPriority,
                     notifications = banner,
                 )
             }
@@ -182,6 +183,8 @@ fun SupportNavigation(
                     onSuggestions = conversation::loadSuggestions,
                     onCheckWriting = conversation::checkWriting,
                     onDismissCorrection = conversation::dismissCorrection,
+                    onWorkspace = conversation::workspace,
+                    onHistory = { historyId -> nav.navigate("conversation/$historyId") { launchSingleTop = true } },
                 )
             }
         }

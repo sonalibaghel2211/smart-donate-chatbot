@@ -14,13 +14,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class InboxFilter(val label: String) { All("All"), Waiting("Needs reply"), Mine("Mine"), Closed("Closed") }
+enum class InboxFilter(val label: String) { All("All"), Waiting("Pending"), Open("Open"), Mine("Mine"), Closed("Resolved") }
 
 fun InboxFilter.apply(conversations: List<InboxItem>, agentId: String): List<InboxItem> =
     conversations.filter { item ->
         when (this) {
             InboxFilter.All -> true
             InboxFilter.Waiting -> item.status == Status.WAITING_FOR_AGENT
+            InboxFilter.Open -> item.status == Status.ACTIVE_HUMAN_SUPPORT
             InboxFilter.Mine -> item.assignedAgent?.id == agentId
             InboxFilter.Closed -> item.status == Status.CLOSED
         }
@@ -29,6 +30,8 @@ fun InboxFilter.apply(conversations: List<InboxItem>, agentId: String): List<Inb
 data class InboxState(
     val conversations: List<InboxItem> = emptyList(),
     val filter: InboxFilter = InboxFilter.All,
+    val query: String = "",
+    val priority: String = "",
     val loading: Boolean = true,
     val error: String? = null,
 )
@@ -48,6 +51,8 @@ class InboxViewModel @Inject constructor(private val repository: SupportReposito
     }
 
     fun setFilter(filter: InboxFilter) = current.update { it.copy(filter = filter) }
+    fun setQuery(query: String) = current.update { it.copy(query = query.take(100)) }
+    fun setPriority(priority: String) = current.update { it.copy(priority = priority) }
 
     fun refresh(showSpinner: Boolean = false) {
         if (refreshJob?.isActive == true) {
@@ -59,7 +64,15 @@ class InboxViewModel @Inject constructor(private val repository: SupportReposito
             do {
                 refreshAgain = false
                 try {
-                    val inbox = repository.inbox()
+                    val query = current.value.query
+                    val priority = current.value.priority
+                    val status = when (current.value.filter) {
+                        InboxFilter.Waiting -> "WAITING_FOR_AGENT"
+                        InboxFilter.Open -> "ACTIVE_HUMAN_SUPPORT"
+                        InboxFilter.Closed -> "CLOSED"
+                        else -> ""
+                    }
+                    val inbox = repository.inbox(query, priority, status)
                     current.update { it.copy(conversations = inbox, loading = false, error = null) }
                 } catch (error: CancellationException) {
                     throw error

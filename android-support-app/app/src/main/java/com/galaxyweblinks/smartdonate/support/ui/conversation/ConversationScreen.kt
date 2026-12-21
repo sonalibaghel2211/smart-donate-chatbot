@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.galaxyweblinks.smartdonate.support.data.api.ChatMessage
 import com.galaxyweblinks.smartdonate.support.data.api.Status
+import com.galaxyweblinks.smartdonate.support.data.api.WorkspaceAction
 import com.galaxyweblinks.smartdonate.support.ui.inbox.StatusBadge
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -58,11 +59,14 @@ fun ConversationScreen(
     onSuggestions: () -> Unit,
     onCheckWriting: () -> Unit,
     onDismissCorrection: () -> Unit,
+    onWorkspace: (WorkspaceAction?) -> Unit,
+    onHistory: (String) -> Unit,
 ) {
     val conversation = state.conversation
     var confirmClose by remember { mutableStateOf(false) }
     var expandedSuggestion by remember(conversation?.id, state.suggestions) { mutableStateOf<Int?>(null) }
     var replacement by remember(conversation?.id) { mutableStateOf<String?>(null) }
+    var toolsOpen by remember(conversation?.id) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().imePadding()) {
         TopAppBar(
             title = {
@@ -86,6 +90,7 @@ fun ConversationScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             StatusBadge(conversation.status)
+            TextButton(onClick = { toolsOpen = true; onWorkspace(null) }) { Text("Agent tools") }
             if (conversation.status != Status.CLOSED) {
                 Row {
                     if (conversation.assignedAgent == null) {
@@ -184,6 +189,15 @@ fun ConversationScreen(
         } else {
             Text("This conversation is closed.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
         }
+    }
+    if (toolsOpen && conversation != null) {
+        WorkspaceDialog(state, conversation.id, onDismiss = { toolsOpen = false }, onAction = onWorkspace,
+            onHistory = { toolsOpen = false; onHistory(it) },
+            onReply = { text ->
+                toolsOpen = false
+                if (state.draft.isNotBlank() && state.draft.trim() != text.trim()) replacement = text
+                else onDraft(text)
+            })
     }
     replacement?.let { suggested ->
         AlertDialog(

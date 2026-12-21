@@ -17,6 +17,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -25,6 +28,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -47,14 +54,33 @@ fun InboxScreen(
     onOpen: (String) -> Unit,
     onAssignedElsewhere: () -> Unit,
     onSettings: () -> Unit,
+    onQuery: (String) -> Unit,
+    onPriority: (String) -> Unit,
     notifications: @Composable () -> Unit,
 ) {
     val visible = state.filter.apply(state.conversations, agentId)
+    var priorityMenu by remember { mutableStateOf(false) }
+    LaunchedEffect(state.query, state.priority, state.filter) {
+        kotlinx.coroutines.delay(300)
+        onRefresh()
+    }
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text("Support inbox") }, actions = {
             TextButton(onClick = onSettings) { Text("Settings") }
         })
         notifications()
+        OutlinedTextField(state.query, onQuery, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            label = { Text("Search store or message") }, singleLine = true)
+        Box {
+            TextButton(onClick = { priorityMenu = true }) { Text("Priority: ${state.priority.ifEmpty { "All" }}") }
+            DropdownMenu(expanded = priorityMenu, onDismissRequest = { priorityMenu = false }) {
+                listOf("", "URGENT", "HIGH", "NORMAL", "LOW").forEach { priority ->
+                    DropdownMenuItem(text = { Text(priority.ifEmpty { "All" }) }, onClick = {
+                        onPriority(priority); priorityMenu = false
+                    })
+                }
+            }
+        }
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -120,6 +146,7 @@ fun InboxRow(item: InboxItem, assignedElsewhere: Boolean, onOpen: () -> Unit) {
                 item.lastMessage?.text ?: "No messages yet", maxLines = 2, overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
             )
+            Text("${item.priority}${if (item.overdue) " · Reply overdue" else ""}", style = MaterialTheme.typography.labelSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 StatusBadge(item.status)
                 Text(

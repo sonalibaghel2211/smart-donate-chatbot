@@ -6,6 +6,8 @@ import com.galaxyweblinks.smartdonate.support.data.api.ChatMessage
 import com.galaxyweblinks.smartdonate.support.data.api.Conversation
 import com.galaxyweblinks.smartdonate.support.data.api.Status
 import com.galaxyweblinks.smartdonate.support.data.api.ReplySuggestion
+import com.galaxyweblinks.smartdonate.support.data.api.SupportWorkspaceData
+import com.galaxyweblinks.smartdonate.support.data.api.WorkspaceAction
 import com.galaxyweblinks.smartdonate.support.data.support.SupportRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
@@ -40,6 +42,9 @@ data class ConversationState(
     val correction: String? = null,
     val checkingWriting: Boolean = false,
     val writingError: Boolean = false,
+    val workspace: SupportWorkspaceData? = null,
+    val workspaceBusy: Boolean = false,
+    val workspaceError: String? = null,
 ) {
     val canSend get() = canSendReply(draft) &&
         conversation?.status?.let { it != Status.CLOSED } == true &&
@@ -80,6 +85,25 @@ class ConversationViewModel @Inject constructor(private val repository: SupportR
 
     fun setDraft(value: String) = current.update {
         it.copy(draft = value.take(ReplyLimit), correction = null, writingError = false)
+    }
+
+    fun workspace(action: WorkspaceAction? = null) {
+        val id = current.value.id ?: return
+        if (current.value.workspaceBusy) return
+        current.update { it.copy(workspaceBusy = true, workspaceError = null) }
+        session?.launch {
+            try {
+                if (action != null) repository.workspaceAction(action)
+                val data = repository.workspace(id)
+                current.update { if (it.id == id) it.copy(workspace = data) else it }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                current.update { if (it.id == id) it.copy(workspaceError = "Could not save or load support tools. Check before retrying.") else it }
+            } finally {
+                current.update { if (it.id == id) it.copy(workspaceBusy = false) else it }
+            }
+        }
     }
 
     fun loadSuggestions() {

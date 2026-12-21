@@ -105,7 +105,6 @@ export default function SupportDashboard() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
-  const [historySelection, setHistorySelection] = useState<ConversationSummary | null>(null);
 
   useEffect(() => {
     if (!agent) return;
@@ -347,8 +346,7 @@ export default function SupportDashboard() {
     );
   }
 
-  const selected = conversations.find((item) => item.id === selectedId) ??
-    (historySelection?.id === selectedId ? historySelection : undefined);
+  const selected = conversations.find((item) => item.id === selectedId);
 
   return (
     <main className="support-app">
@@ -468,17 +466,7 @@ export default function SupportDashboard() {
                   </article>
                 ))}
               </div>
-              <SupportWorkspace key={selected.id} conversationId={selected.id} onHistory={id => {
-                if (reply.trim() && !window.confirm("Discard your current draft?")) return;
-                void fetchJson<{ conversation: { id: string; shop: string; status: ConversationStatus; assignedAgent: ConversationSummary["assignedAgent"] } }>(
-                  `/api/support/conversations/${encodeURIComponent(id)}`,
-                ).then(({ conversation }) => {
-                  setHistorySelection({ ...conversation, updatedAt: new Date().toISOString(), lastMessage: null, unread: false, priority: "NORMAL", overdue: false });
-                  setReply(""); setSelectedId(id);
-                }).catch(() => setError("Could not open that conversation."));
-              }} onReply={text => {
-                if (!reply.trim() || window.confirm("Replace your current draft?")) setReply(text);
-              }} />
+              <SupportWorkspace key={selected.id} conversationId={selected.id} />
               {status !== "CLOSED" ? (
                 <form className="support-reply" onSubmit={submitReply}>
                   <textarea

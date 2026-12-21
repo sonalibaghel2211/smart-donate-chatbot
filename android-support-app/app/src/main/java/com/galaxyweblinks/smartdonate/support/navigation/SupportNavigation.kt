@@ -184,7 +184,6 @@ fun SupportNavigation(
                     onCheckWriting = conversation::checkWriting,
                     onDismissCorrection = conversation::dismissCorrection,
                     onWorkspace = conversation::workspace,
-                    onHistory = { historyId -> nav.navigate("conversation/$historyId") { launchSingleTop = true } },
                 )
             }
         }

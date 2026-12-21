@@ -968,46 +968,27 @@ test("reply rules fix word order and keep names, links and meaning", async () =>
   assert.ok(!fixes.mayBeName("Sory for that", 0));
 });
 
-test("agent workspace keeps notes separate and protects owned templates", async () => {
-  const notes = [];
-  const deleted = [];
+
+test("workspace only permits priority changes", async () => {
   const pushes = [];
   const conversation = { id: validConversationId, shop: "test.myshopify.com", priority: "NORMAL", status: statuses.WAITING_FOR_AGENT };
-  const db = {
-      chatConversation: {
-        findFirst: async ({ where }) => where.id === conversation.id ? { ...conversation } : null,
-        update: async ({ data }) => Object.assign(conversation, data),
-        findMany: async () => [],
-      },
-      supportInternalNote: {
-        create: async ({ data }) => notes.push(data),
-        findMany: async () => notes.map(n => ({ ...n, agent: { name: "Agent" } })),
-      },
-      supportSavedReply: {
-        findMany: async () => [],
-        deleteMany: async ({ where }) => deleted.push(where),
-      },
-  };
   const { action, loader } = await loadCommonJs("../app/routes/api.support.workspace.tsx", {
-    "../db.server": { default: db },
-    "../utils/support-auth.server": {
-      requireSupportAgent: async () => ({ id: "agent-1" }),
-      assertSameOrigin: () => {},
-    },
+    "../db.server": { default: { chatConversation: {
+      findFirst: async ({ where }) => where.id === conversation.id ? { ...conversation } : null,
+      update: async ({ data }) => Object.assign(conversation, data),
+    } } },
+    "../utils/support-auth.server": { requireSupportAgent: async () => ({ id: "agent-1" }), assertSameOrigin: () => {} },
     "../utils/support-push.server": { queueSupportPush: event => pushes.push(event) },
   });
   const post = body => action({ request: new Request("https://example.com/api/support/workspace", {
     method: "POST", body: JSON.stringify({ conversationId: validConversationId, ...body }),
   }) });
-  assert.equal((await post({ action: "note", text: "Private investigation" })).status, 200);
-  assert.equal(notes[0].agentId, "agent-1");
-  assert.equal((await post({ action: "note", conversationId: "invalid", text: "x" })).status, 404);
+  for (const operation of ["note", "saveReply", "deleteReply"])
+    assert.equal((await post({ action: operation, text: "Private" })).status, 400);
   assert.equal((await post({ action: "priority", priority: "INVALID" })).status, 400);
   assert.equal((await post({ action: "priority", priority: "URGENT" })).status, 200);
   assert.equal(pushes[0].kind, "priority");
-  assert.equal((await post({ action: "deleteReply", id: validConversationId })).status, 200);
-  assert.deepEqual(deleted[0], { id: validConversationId, agentId: "agent-1" });
   const result = await (await loader({ request: new Request(`https://example.com/api/support/workspace?conversationId=${validConversationId}`) })).json();
-  assert.equal(result.notes[0].text, "Private investigation");
   assert.equal(result.conversation.priority, "URGENT");
+  assert.equal(result.notes, undefined);
 });

@@ -60,7 +60,6 @@ fun ConversationScreen(
     onCheckWriting: () -> Unit,
     onDismissCorrection: () -> Unit,
     onWorkspace: (WorkspaceAction?) -> Unit,
-    onHistory: (String) -> Unit,
 ) {
     val conversation = state.conversation
     var confirmClose by remember { mutableStateOf(false) }
@@ -191,13 +190,7 @@ fun ConversationScreen(
         }
     }
     if (toolsOpen && conversation != null) {
-        WorkspaceDialog(state, conversation.id, onDismiss = { toolsOpen = false }, onAction = onWorkspace,
-            onHistory = { toolsOpen = false; onHistory(it) },
-            onReply = { text ->
-                toolsOpen = false
-                if (state.draft.isNotBlank() && state.draft.trim() != text.trim()) replacement = text
-                else onDraft(text)
-            })
+        WorkspaceDialog(state, conversation.id, onDismiss = { toolsOpen = false }, onAction = onWorkspace)
     }
     replacement?.let { suggested ->
         AlertDialog(

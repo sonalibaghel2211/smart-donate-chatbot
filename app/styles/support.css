@@ -332,3 +332,137 @@
     max-width: 95%;
   }
 }
+
+/* Agent tools */
+.support-workspace {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+  padding: 14px;
+  border: 1px solid #dfe1e3;
+  border-radius: 12px;
+  background: #f8f7fa;
+  min-width: 0;
+}
+
+.support-workspace h3,
+.support-workspace p {
+  margin: 0;
+}
+
+.support-workspace h3 { font-size: 16px; }
+.support-workspace__intro,
+.support-workspace__panel p,
+.support-workspace__history small {
+  color: #555d69;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.support-workspace details {
+  min-width: 0;
+  border: 1px solid #ded9e2;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.support-workspace summary {
+  padding: 11px 14px;
+  cursor: pointer;
+  font-weight: 600;
+  color: #493353;
+}
+
+.support-workspace details[open] summary {
+  border-bottom: 1px solid #e8e3eb;
+}
+
+.support-workspace__panel {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  min-width: 0;
+}
+
+.support-workspace__panel label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  min-width: 0;
+}
+
+.support-workspace input,
+.support-workspace textarea,
+.support-workspace select,
+.support-list > input,
+.support-list > select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid #c9cccf;
+  border-radius: 7px;
+  background: #fff;
+  color: #202223;
+  padding: 10px 12px;
+  font: inherit;
+}
+
+.support-workspace textarea {
+  min-height: 88px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.support-workspace :is(input, textarea, select, button, summary):focus-visible,
+.support-list :is(input, select):focus-visible {
+  outline: 2px solid #79548a;
+  outline-offset: 2px;
+}
+
+.support-workspace__items,
+.support-workspace__reply {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.support-workspace__reply {
+  padding: 12px;
+  border: 1px solid #e2dce6;
+  border-radius: 8px;
+  background: #faf9fb;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.support-workspace .support-workspace__history {
+  display: grid;
+  gap: 3px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.support-workspace__history span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.support-workspace__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.support-list > input,
+.support-list > select {
+  margin: 6px 0;
+}
+
+@media (max-width: 560px) {
+  .support-workspace { padding: 10px; }
+  .support-workspace__panel { padding: 10px; }
+}

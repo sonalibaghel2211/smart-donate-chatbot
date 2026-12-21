@@ -179,6 +179,9 @@ fun SupportNavigation(
                     onBack = { nav.popBackStack() }, onDraft = conversation::setDraft, onSend = conversation::send,
                     onRetry = conversation::retry, onReload = conversation::reload, onOlder = conversation::loadOlder,
                     onJoin = conversation::join, onClose = conversation::close,
+                    onSuggestions = conversation::loadSuggestions,
+                    onCheckWriting = conversation::checkWriting,
+                    onDismissCorrection = conversation::dismissCorrection,
                 )
             }
         }

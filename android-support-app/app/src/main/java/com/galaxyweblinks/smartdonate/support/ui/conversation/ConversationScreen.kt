@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -52,6 +54,9 @@ fun ConversationScreen(
     onOlder: () -> Unit,
     onJoin: () -> Unit,
     onClose: () -> Unit,
+    onSuggestions: () -> Unit,
+    onCheckWriting: () -> Unit,
+    onDismissCorrection: () -> Unit,
 ) {
     val conversation = state.conversation
     var confirmClose by remember { mutableStateOf(false) }
@@ -90,6 +95,9 @@ fun ConversationScreen(
 
         val list = rememberLazyListState()
         val messages = conversation.messages
+        LaunchedEffect(conversation.id, messages.lastOrNull { it.role == "user" }?.id) {
+            if (conversation.status != Status.CLOSED) onSuggestions()
+        }
         LaunchedEffect(messages.lastOrNull()?.id, state.pending.lastOrNull()?.id) {
             val count = messages.size + state.pending.size + if (conversation.hasMore) 1 else 0
             if (count > 0) list.scrollToItem(count - 1)
@@ -135,6 +143,34 @@ fun ConversationScreen(
             Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.error)
         }
         if (conversation.status != Status.CLOSED) {
+            if (state.suggestions.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    Text("Suggested replies", style = MaterialTheme.typography.labelMedium)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        state.suggestions.forEach { suggestion ->
+                            TextButton(onClick = {
+                                onDraft(if (state.draft.isBlank()) suggestion.text else "${state.draft.trimEnd()}\n\n${suggestion.text}")
+                            }) { Text(suggestion.title, maxLines = 2) }
+                        }
+                    }
+                }
+            }
+            state.correction?.let { corrected ->
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    Text("Suggested correction", style = MaterialTheme.typography.labelMedium)
+                    Text(corrected, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    Row {
+                        TextButton(onClick = { onDraft(corrected) }) { Text("Use this") }
+                        TextButton(onClick = onDismissCorrection) { Text("Keep mine") }
+                    }
+                }
+            }
+            if (state.draft.isNotBlank()) {
+                TextButton(onClick = onCheckWriting, enabled = !state.checkingWriting) {
+                    Text(if (state.checkingWriting) "Checking…" else "Check writing")
+                }
+            }
+            if (state.writingError) Text("Writing check unavailable. You can still send your reply.", Modifier.padding(horizontal = 16.dp))
             ReplyComposer(state.draft, state.canSend, onDraft, onSend)
         } else {
             Text("This conversation is closed.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)

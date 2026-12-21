@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.galaxyweblinks.smartdonate.support.data.api.ChatMessage
 import com.galaxyweblinks.smartdonate.support.data.api.Conversation
 import com.galaxyweblinks.smartdonate.support.data.api.Status
+import com.galaxyweblinks.smartdonate.support.data.api.ReplySuggestion
 import com.galaxyweblinks.smartdonate.support.data.support.SupportRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.UUID
@@ -35,6 +36,10 @@ data class ConversationState(
     val updating: Boolean = false,
     val error: String? = null,
     val unavailable: String? = null,
+    val suggestions: List<ReplySuggestion> = emptyList(),
+    val correction: String? = null,
+    val checkingWriting: Boolean = false,
+    val writingError: Boolean = false,
 ) {
     val canSend get() = canSendReply(draft) &&
         conversation?.status?.let { it != Status.CLOSED } == true &&
@@ -73,7 +78,47 @@ class ConversationViewModel @Inject constructor(private val repository: SupportR
         current.value = ConversationState()
     }
 
-    fun setDraft(value: String) = current.update { it.copy(draft = value.take(ReplyLimit)) }
+    fun setDraft(value: String) = current.update {
+        it.copy(draft = value.take(ReplyLimit), correction = null, writingError = false)
+    }
+
+    fun loadSuggestions() {
+        val id = current.value.id ?: return
+        session?.launch {
+            try {
+                val drafts = repository.suggestions(id)
+                current.update { if (it.id == id) it.copy(suggestions = drafts) else it }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                current.update { if (it.id == id) it.copy(suggestions = emptyList()) else it }
+            }
+        }
+    }
+
+    fun checkWriting() {
+        val state = current.value
+        val id = state.id ?: return
+        val draft = state.draft
+        if (draft.isBlank() || state.checkingWriting) return
+        current.update { it.copy(checkingWriting = true, writingError = false, correction = null) }
+        session?.launch {
+            try {
+                val corrected = repository.correct(draft)
+                current.update {
+                    if (it.id == id && it.draft == draft) it.copy(correction = corrected.takeIf { text -> text != draft }) else it
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                current.update { if (it.id == id && it.draft == draft) it.copy(writingError = true) else it }
+            } finally {
+                current.update { if (it.id == id) it.copy(checkingWriting = false) else it }
+            }
+        }
+    }
+
+    fun dismissCorrection() = current.update { it.copy(correction = null) }
 
     fun reload() {
         val scope = session ?: return

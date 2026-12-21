@@ -55,6 +55,10 @@ data class Conversation(
 @Serializable data class ConversationResponse(val conversation: Conversation)
 @Serializable data class ReplyRequest(val message: String)
 @Serializable data class ReplyResponse(val message: ChatMessage)
+@Serializable data class ReplySuggestion(val title: String, val text: String)
+@Serializable data class ReplySuggestions(val drafts: List<ReplySuggestion>)
+@Serializable data class CorrectionRequest(val text: String)
+@Serializable data class CorrectionResponse(val text: String)
 @Serializable data class ConversationAction(val action: String, val conversationId: String, val status: Status? = null)
 @Serializable data class ConversationActionResponse(val status: Status, val assignedAgentId: String?)
 @Serializable data class SupportEvent(val conversationIds: List<String>)
@@ -84,6 +88,12 @@ interface AuthApi {
 }
 
 interface SupportApi {
+    @GET("api/support/suggestions")
+    suspend fun suggestions(@Query("conversationId") id: String): ReplySuggestions
+
+    @POST("api/support/mobile/reply-correction")
+    suspend fun correct(@Body request: CorrectionRequest): CorrectionResponse
+
     @GET("api/support/conversations")
     suspend fun inbox(): InboxResponse
 

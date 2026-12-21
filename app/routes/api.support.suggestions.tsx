@@ -5,10 +5,12 @@ import { CHAT_SUPPORT_STATUS } from "../utils/chatbot-support";
 import { HELP_ARTICLES } from "../utils/chatbot-help.server";
 import { findHelp } from "../utils/chatbot-matcher.server";
 
-const DRAFT_COUNT = 3;
-const MESSAGES_TO_TRY = 3;
-/** Replies that only make sense from the assistant. */
 const ASSISTANT_ONLY = new Set(["greeting", "thanks", "talkToHuman"]);
+
+/** Acknowledgements must occupy the whole message so questions after thanks still match. */
+function isThanksOnly(message: string) {
+  return /^(?:thanks?|thank you|thankyou|thnks|thx|ty|thanks a lot|thank you so much)[\s!.,]*$/i.test(message.trim());
+}
 
 /** Draft replies for an agent, from the help library. No AI request is made. */
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -44,24 +46,29 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     );
   }
 
-  // The newest message may be "hello?", so look back for an actual question.
-  const messages = await prisma.chatMessage.findMany({
-    where: { conversationId, role: "user" },
+  // Never resurrect an old question after the customer has moved on.
+  const [latest] = await prisma.chatMessage.findMany({
+    where: { conversationId, role: { in: ["user", "agent"] } },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    take: MESSAGES_TO_TRY,
-    select: { content: true },
+    take: 1,
+    select: { content: true, role: true },
   });
   let articleIds: string[] = [];
-  for (const { content } of messages) {
-    const help = await findHelp(content);
-    if (help.kind === "uncovered") continue;
-    articleIds = help.articleIds.filter((id) => !ASSISTANT_ONLY.has(id));
-    if (articleIds.length > 0) break;
+  if (latest?.role === "agent") {
+    // The agent has already answered this turn.
+  } else if (latest && isThanksOnly(latest.content)) {
+    articleIds = ["thanks"];
+  } else if (latest) {
+    const help = await findHelp(latest.content);
+    // Search results can contain loosely related articles. Offer only a clear answer.
+    if (help.kind === "answer") {
+      articleIds = help.articleIds.filter((id) => !ASSISTANT_ONLY.has(id)).slice(0, 1);
+    }
   }
 
   return Response.json(
     {
-      drafts: articleIds.slice(0, DRAFT_COUNT).map((id) => ({
+      drafts: articleIds.map((id) => ({
         title: HELP_ARTICLES[id].questions[0],
         text: HELP_ARTICLES[id].answer,
       })),

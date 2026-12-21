@@ -482,14 +482,16 @@ test("the AI provider can be Groq, a local model or off", async () => {
   assert.equal(getAiProvider({ GROQ_API_KEY: "k", CHATBOT_AI_PROVIDER: "off" }), null);
 });
 
-test("draft replies skip small talk and respect agent assignment", async () => {
+test("draft replies follow the latest turn and respect agent assignment", async () => {
   const conversation = { assignedAgentId: null };
+  let latest = { role: "user", content: "refund please" };
+  const matched = [];
   const { loader } = await loadCommonJs("../app/routes/api.support.suggestions.tsx", {
     "../db.server": {
       default: {
         chatConversation: { findFirst: async () => conversation },
         chatMessage: {
-          findMany: async () => [{ content: "hello?" }, { content: "refund please" }],
+          findMany: async () => [latest],
         },
       },
     },
@@ -501,10 +503,12 @@ test("draft replies skip small talk and respect agent assignment", async () => {
       "../app/utils/chatbot-help.server.ts",
     ),
     "../utils/chatbot-matcher.server": {
-      findHelp: async (text) => ({
-        kind: "answer",
-        articleIds: [text === "hello?" ? "greeting" : "refunds"],
-      }),
+      findHelp: async (text) => {
+        matched.push(text);
+        return text === "refund please"
+          ? { kind: "answer", articleIds: ["refunds", "pdfReceipts"] }
+          : { kind: "search", articleIds: ["pdfReceipts"] };
+      },
     },
   });
   const request = () => ({
@@ -514,6 +518,13 @@ test("draft replies skip small talk and respect agent assignment", async () => {
   });
   const { drafts } = await (await loader(request())).json();
   assert.deepEqual(drafts.map(({ title }) => title), ["How do I refund a donation?"]);
+  latest = { role: "user", content: "thnks" };
+  assert.match((await (await loader(request())).json()).drafts[0].text, /welcome/i);
+  latest = { role: "user", content: "hello?" };
+  assert.deepEqual((await (await loader(request())).json()).drafts, []);
+  latest = { role: "agent", content: "Refund instructions" };
+  assert.deepEqual((await (await loader(request())).json()).drafts, []);
+  assert.deepEqual(matched, ["refund please", "hello?"]);
   conversation.assignedAgentId = "agent-2";
   assert.equal((await loader(request())).status, 409);
 });

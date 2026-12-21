@@ -98,7 +98,7 @@ fun ConversationScreen(
 
         val list = rememberLazyListState()
         val messages = conversation.messages
-        LaunchedEffect(conversation.id, messages.lastOrNull { it.role == "user" }?.id) {
+        LaunchedEffect(conversation.id, messages.lastOrNull { it.role == "user" || it.role == "agent" }?.id) {
             if (conversation.status != Status.CLOSED) onSuggestions()
         }
         LaunchedEffect(messages.lastOrNull()?.id, state.pending.lastOrNull()?.id) {

@@ -16,7 +16,7 @@ interface Correction {
 
 interface SupportReplyAssistProps {
   conversationId: string;
-  /** Changes when the customer writes, so new drafts are loaded. */
+  /** Changes when the customer or agent writes, so drafts are refreshed. */
   lastCustomerMessageId: string | null;
   reply: string;
   onReplyChange: (reply: string) => void;

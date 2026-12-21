@@ -84,10 +84,16 @@ class ConversationViewModel @Inject constructor(private val repository: SupportR
 
     fun loadSuggestions() {
         val id = current.value.id ?: return
+        val turn = current.value.conversation?.messages?.lastOrNull { it.role == "user" || it.role == "agent" }
+        current.update { it.copy(suggestions = emptyList()) }
+        if (turn?.role != "user") return
         session?.launch {
             try {
                 val drafts = repository.suggestions(id)
-                current.update { if (it.id == id) it.copy(suggestions = drafts) else it }
+                current.update {
+                    val latest = it.conversation?.messages?.lastOrNull { message -> message.role == "user" || message.role == "agent" }
+                    if (it.id == id && latest?.id == turn.id) it.copy(suggestions = drafts) else it
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {

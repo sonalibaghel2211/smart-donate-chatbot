@@ -464,8 +464,8 @@ export default function SupportDashboard() {
                   <SupportReplyAssist
                     conversationId={selected.id}
                     lastCustomerMessageId={
-                      messages.filter((item) => item.role === "user").at(-1)?.id ??
-                      null
+                      messages.filter((item) => item.role === "user" || item.role === "agent")
+                        .at(-1)?.id ?? null
                     }
                     reply={reply}
                     onReplyChange={(next) => setReply(next.slice(0, 1000))}

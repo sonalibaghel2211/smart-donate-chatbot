@@ -9,6 +9,7 @@ import type { Config } from "@react-router/dev/config";
 // Allow the app's own public host(s). Matching is by host only, so the
 // http/https difference behind the proxy no longer matters.
 const PRODUCTION_HOST = "smart-donate.galaxyweblinks.com";
+const RAILWAY_HOST = "smart-donate-chatbot-production.up.railway.app";
 
 function hostFromUrl(value: string | undefined): string | undefined {
   if (!value) return undefined;
@@ -23,5 +24,5 @@ function hostFromUrl(value: string | undefined): string | undefined {
 const appHost = hostFromUrl(process.env.SHOPIFY_APP_URL);
 
 export default {
-  allowedActionOrigins: [PRODUCTION_HOST, ...(appHost && appHost !== PRODUCTION_HOST ? [appHost] : [])],
+  allowedActionOrigins: [...new Set([PRODUCTION_HOST, RAILWAY_HOST, ...(appHost ? [appHost] : [])])],
 } satisfies Config;

@@ -16,6 +16,10 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name="net.openid.appauth.RedirectUriReceiverActivity"
+            android:theme="@style/Theme.AppCompat.Translucent.NoTitleBar" />
+
         <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id"
             android:value="support_messages" />
         <meta-data android:name="com.google.firebase.messaging.default_notification_icon"

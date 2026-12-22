@@ -28,6 +28,27 @@ const [knowledge, rateLimit, actions, groqResponse] = await Promise.all([
   loadTypeScriptModule("../app/utils/chatbot-groq.server.ts"),
 ]);
 
+test("ordinary order-based questions are not private, while identifiers remain blocked", () => {
+  assert.equal(knowledge.containsSensitiveDetails("What is the difference between order-based and product-based donations?"), false);
+  assert.equal(knowledge.containsSensitiveDetails("Order #12345"), true);
+  assert.equal(knowledge.containsSensitiveDetails("order-12345"), true);
+  assert.equal(knowledge.containsSensitiveDetails("customer email: test@example.com"), true);
+});
+
+test("explicit human support requests are recognized", () => {
+  for (const question of ["Talk to a human", "Please connect me with a human support agent", "I need to speak with a human support agent"]) {
+    assert.equal(knowledge.requestsHumanSupport(question), true);
+  }
+  assert.equal(knowledge.requestsHumanSupport("How do I set up round-up donations?"), false);
+});
+
+test("combined feature questions retain both topics", () => {
+  assert.deepEqual(
+    knowledge.requestedFeatureTopics("My round-up and preset donations are not showing on the storefront"),
+    ["roundUpSetup", "addCartWidget"],
+  );
+});
+
 test("sensitive shop, order, customer and donor details are blocked", () => {
   const sensitiveInputs = [
     "Email me at donor@example.org",

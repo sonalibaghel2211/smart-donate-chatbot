@@ -19,6 +19,8 @@ import {
   CHATBOT_SYSTEM_INSTRUCTION,
   containsPromptInjection,
   containsSensitiveDetails,
+  requestsHumanSupport,
+  requestedFeatureTopics,
 } from "../utils/chatbot-knowledge.server";
 import {
   getAiProvider,
@@ -436,7 +438,23 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     return jsonResponse({ error: "Send a valid JSON request." }, 400);
   }
 
-  if ("action" in payload && payload.action === "human") {
+  const requestedHumanInMessage =
+    !("action" in payload) && "message" in payload &&
+    typeof payload.message === "string" && payload.message.length <= MAX_MESSAGE_LENGTH &&
+    !containsSensitiveDetails(payload.message) && !containsPromptInjection(payload.message) &&
+    requestsHumanSupport(payload.message);
+
+  if (requestedHumanInMessage) {
+    const retryAfter = await reserveShopRequest(
+      session.shop, new Date(), CHATBOT_RATE_LIMIT_CHANNEL.HUMAN_SUPPORT,
+    );
+    if (retryAfter !== null) {
+      return jsonResponse({ error: "The human-support message limit has been reached. Please try again later." },
+        429, { "Retry-After": String(retryAfter) });
+    }
+  }
+
+  if (("action" in payload && payload.action === "human") || requestedHumanInMessage) {
     const rawConversationId =
       "conversationId" in payload ? payload.conversationId : undefined;
     if (
@@ -469,6 +487,22 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             return { error: "This conversation has an unsupported status." } as const;
           }
           if (current.status !== CHAT_SUPPORT_STATUS.AI) {
+            if (requestedHumanInMessage && "message" in payload && typeof payload.message === "string") {
+              await transaction.chatMessage.create({
+                data: {
+                  conversationId: current.id,
+                  role: "user",
+                  mode: "HUMAN_SUPPORT",
+                  content: payload.message.trim(),
+                  createdAt: now,
+                },
+              });
+              await transaction.chatConversation.update({
+                where: { id: current.id },
+                data: { lastCustomerMessageAt: now },
+              });
+              return { conversationId: current.id, status: current.status, delivered: true } as const;
+            }
             return { conversationId: current.id, status: current.status } as const;
           }
           const claimed = await transaction.chatConversation.updateMany({
@@ -517,6 +551,17 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           currentId = created.id;
         }
 
+        if (requestedHumanInMessage && "message" in payload && typeof payload.message === "string") {
+          await transaction.chatMessage.create({
+            data: {
+              conversationId: currentId,
+              role: "user",
+              mode: "HUMAN_SUPPORT",
+              content: payload.message.trim(),
+              createdAt: now,
+            },
+          });
+        }
         await transaction.chatMessage.create({
           data: {
             conversationId: currentId,
@@ -524,13 +569,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
             mode: "HUMAN_SUPPORT",
             content: CHAT_SUPPORT_SYSTEM_MESSAGE.WAITING_FOR_AGENT,
             handoff: true,
-            createdAt: now,
+            createdAt: new Date(now.getTime() + (requestedHumanInMessage ? 1 : 0)),
           },
         });
         return {
           conversationId: currentId,
           status: CHAT_SUPPORT_STATUS.WAITING_FOR_AGENT,
           startedSupport: true,
+          delivered: requestedHumanInMessage,
         } as const;
       });
 
@@ -546,13 +592,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       }
       if ("conversationId" in humanConversation) {
         abortModelRequest(session.shop, humanConversation.conversationId);
-        if (humanConversation.startedSupport) {
+        if ("startedSupport" in humanConversation && humanConversation.startedSupport) {
           queueSupportPush({ kind: "new_request", conversationId: humanConversation.conversationId });
         }
       }
       return jsonResponse({
         conversationId: humanConversation.conversationId,
         status: humanConversation.status,
+        delivered: "delivered" in humanConversation && humanConversation.delivered,
         message:
           humanConversation.status === CHAT_SUPPORT_STATUS.ACTIVE_HUMAN_SUPPORT
             ? "A support agent has joined the conversation."
@@ -803,9 +850,19 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           select: { content: true },
         })
       : null;
-  const help = await findHelp(message, previousQuestion?.content);
   const respondLocally = (reply: LocalReply) =>
     localResponse(session.shop, conversationId, message.trim(), reply);
+  const topics = requestedFeatureTopics(message).filter(id => Object.hasOwn(HELP_ARTICLES, id));
+  if (topics.length > 1) {
+    return respondLocally({
+      answer: topics.map(id => HELP_ARTICLES[id].answer).join("\n\n"),
+      handoff: false,
+      actionKey: null,
+      guideKey: null,
+      suggestions: suggestedQuestions(topics).slice(0, SUGGESTION_COUNT),
+    });
+  }
+  const help = await findHelp(message, previousQuestion?.content);
 
   if (help.kind === "answer") {
     return respondLocally(articleReply(help.articleIds[0]));

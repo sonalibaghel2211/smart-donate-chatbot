@@ -15,12 +15,36 @@ export function containsSensitiveDetails(message: string): boolean {
     /\b(?:customer|donor|honoree)\s+name\s*(?:(?:is|:|=)\s*)?[\p{Lu}][\p{L}'’-]+(?:\s+[\p{Lu}][\p{L}'’-]+)+/iu,
     /\b(?:my|our)\s+(?:customer|donor|honoree)\s+(?:named\s+)?[\p{Lu}][\p{L}'’-]+\s+[\p{Lu}][\p{L}'’-]+\b/iu,
     /\b\d{1,5}\s+[A-Za-z0-9.'-]+(?:\s+[A-Za-z0-9.'-]+){0,4}\s+(?:street|st|road|rd|avenue|ave|lane|ln|drive|dr|boulevard|blvd)\b/i,
-    /\b(?:order|customer|donor|shop|store)\s*(?:(?:id|number|name|email|phone|domain|url)\s*)?[:#-]\s*\S+/i,
+    /\b(?:order|customer|donor|shop|store)(?:\s+(?:id|number|name|email|phone|domain|url))?\s*[:#]\s*\S+/i,
+    /\b(?:order|customer|donor|shop|store)\s+-\s*\S+|\b(?:order|customer|donor)-\d+\b/i,
     /#\s*\d{3,}\b/,
     /(?:\+?\d[\d().\s-]{6,}\d)/,
   ];
 
   return patterns.some((pattern) => pattern.test(message));
+}
+
+/** Only explicit requests should start a support conversation automatically. */
+export function requestsHumanSupport(message: string): boolean {
+  return /\b(?:talk|speak|chat)\s+(?:to|with)\s+(?:a\s+|an\s+|the\s+)?(?:human|person|agent|support agent)\b/i.test(message) ||
+    /\b(?:connect|transfer|put|escalate)\s+(?:me|us|this|it)\s+(?:to|with)\s+(?:a\s+|an\s+|the\s+)?(?:human|person|agent|support(?:\s+agent|\s+team)?)\b/i.test(message) ||
+    /^\s*(?:human support|human agent|support agent|talk to a human)[.!?\s]*$/i.test(message);
+}
+
+/** Recognize explicit combinations of independently documented features. */
+export function requestedFeatureTopics(message: string): string[] {
+  const topics: [RegExp, string][] = [
+    [/\bround[ -]?up\b/i, "roundUpSetup"],
+    [/\bportion[ -]of[ -]sale\b/i, "portionSaleSetup"],
+    [/\bpreset (?:donations?|campaigns?)\b/i, "addCartWidget"],
+    [/\brecurring (?:donations?|payments?|subscriptions?)\b/i, "recurringSetup"],
+    [/\b(?:customi[sz]e|edit|configure) (?:donation )?receipts?\b/i, "emailSetup"],
+    [/\b(?:resend|send again) (?:a |the )?(?:donation )?receipts?\b/i, "resendReceipt"],
+    [/\bexport (?:donation|report)/i, "exportDonations"],
+    [/\b(?:failed payments?|payment recovery)\b/i, "paymentRecoverySetup"],
+    [/\b(?:compare (?:the )?plans|pricing plans|plans and prices)\b/i, "comparePlans"],
+  ];
+  return topics.filter(([pattern]) => pattern.test(message)).map(([, id]) => id);
 }
 
 export function containsPromptInjection(message: string): boolean {

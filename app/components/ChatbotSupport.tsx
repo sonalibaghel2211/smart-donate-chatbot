@@ -591,6 +591,8 @@ export function ChatbotSupport({
         setSupportStatus(result.status);
       }
       if (result.delivered && result.conversationId) {
+        window.sessionStorage.setItem(storageKey, result.conversationId);
+        setConversationId(result.conversationId);
         setMessage("");
         return;
       }

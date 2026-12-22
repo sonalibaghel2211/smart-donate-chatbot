@@ -44,6 +44,7 @@ async function loadEsmHelper(relativePath) {
 }
 
 const projectsModule = await loadEsmHelper("../app/utils/support-projects.ts");
+const knowledgeModule = await loadEsmHelper("../app/utils/chatbot-knowledge.server.ts");
 const statuses = {
   AI: "AI",
   WAITING_FOR_AGENT: "WAITING_FOR_AGENT",
@@ -162,6 +163,8 @@ async function loadChatbotRoute(
     "../db.server": { default: prisma },
     "../utils/chatbot-actions": { CHATBOT_ACTIONS: { help: { label: "Help", href: "/app/help" } } },
     "../utils/chatbot-knowledge.server": {
+      requestsHumanSupport: knowledgeModule.requestsHumanSupport,
+      requestedFeatureTopics: knowledgeModule.requestedFeatureTopics,
       CHATBOT_SYSTEM_INSTRUCTION: "instructions",
       containsPromptInjection: () => false,
       containsSensitiveDetails,
@@ -626,6 +629,30 @@ test("human handoff changes an AI conversation to waiting and records the handof
   });
   assert.equal(duplicateResponse.status, 200);
   assert.equal(fake.savedMessages.length, 1, "repeated handoff must not duplicate the confirmation");
+});
+
+test("typing a human request opens support and retains the customer's message", async () => {
+  const conversation = {
+    id: validConversationId,
+    shop: "alpha.myshopify.com",
+    status: statuses.AI,
+    expiresAt: new Date(Date.now() + 60_000),
+  };
+  const fake = makeChatbotPrisma(conversation);
+  const route = await loadChatbotRoute(fake.prisma, { containsSensitiveDetails: () => false });
+  const response = await route.action({
+    request: new Request("https://app.example/api/chatbot", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "Please connect me with a human support agent", conversationId: validConversationId }),
+    }),
+  });
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(result.status, statuses.WAITING_FOR_AGENT);
+  assert.equal(result.delivered, true);
+  assert.equal(fake.savedMessages[0].role, "user");
+  assert.equal(fake.savedMessages[1].content, systemMessages.WAITING_FOR_AGENT);
 });
 
 test("customer history exposes the persisted handoff confirmation", async () => {

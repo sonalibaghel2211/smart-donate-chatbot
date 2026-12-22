@@ -1,0 +1,1 @@
+ALTER TABLE `ChatMessage` ADD COLUMN `guideId` VARCHAR(191) NULL;

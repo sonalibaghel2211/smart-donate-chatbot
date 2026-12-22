@@ -459,7 +459,6 @@ model ChatConversation {
   messages              ChatMessage[]
   assignedAgent         SupportAgent?             @relation("AssignedConversations", fields: [assignedAgentId], references: [id], onDelete: SetNull)
   agentReads            SupportConversationRead[]
-  internalNotes         SupportInternalNote[]
 
   @@index([assignedAgentId])
   @@index([shop, expiresAt])
@@ -477,6 +476,8 @@ model ChatMessage {
   senderAgentId  String?
   handoff        Boolean          @default(false)
   suggestedPage  String?
+  followUps      Json?
+  guideId        String?
   createdAt      DateTime         @default(now())
   conversation   ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   senderAgent    SupportAgent?    @relation(fields: [senderAgentId], references: [id], onDelete: SetNull)
@@ -498,32 +499,6 @@ model SupportAgent {
   conversationReads     SupportConversationRead[]
   mobileRefreshTokens   SupportMobileRefreshToken[]
   devices               SupportDevice[]
-  internalNotes         SupportInternalNote[]
-  savedReplies          SupportSavedReply[]
-}
-
-model SupportInternalNote {
-  id             String           @id @default(uuid())
-  conversationId String
-  agentId        String
-  text           String           @db.Text
-  createdAt      DateTime         @default(now())
-  conversation   ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  agent          SupportAgent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
-
-  @@index([conversationId, createdAt])
-  @@index([agentId])
-}
-
-model SupportSavedReply {
-  id        String       @id @default(uuid())
-  agentId   String
-  title     String       @db.VarChar(100)
-  text      String       @db.Text
-  createdAt DateTime     @default(now())
-  agent     SupportAgent @relation(fields: [agentId], references: [id], onDelete: Cascade)
-
-  @@index([agentId])
 }
 
 model SupportAgentSession {

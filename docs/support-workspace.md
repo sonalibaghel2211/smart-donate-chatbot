@@ -11,4 +11,4 @@ High and Urgent changes notify eligible agents. Unanswered conversations receive
 3. Schedule an authenticated GET to `/api/cron/support-alerts` every five minutes, sending `Authorization: Bearer <CRON_SECRET>`.
 4. Install the updated Android staging APK and test priority changes and push delivery.
 
-The earlier saved replies, private notes and customer history controls are disabled. Existing database tables and data remain intact.
+The earlier saved replies, private notes and customer history controls are disabled. The removal migration drops the retired saved-reply and private-note tables. Conversation read state remains in use.

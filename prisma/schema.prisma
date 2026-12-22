@@ -451,6 +451,7 @@ model ChatConversation {
   assignedAgentId       String?
   lastCustomerMessageAt DateTime?
   lastAgentMessageAt    DateTime?
+  reviewDismissedAt     DateTime?
   aiRequestToken        String?
   aiRequestExpiresAt    DateTime?
   createdAt             DateTime                  @default(now())

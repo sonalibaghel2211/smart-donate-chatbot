@@ -14,6 +14,7 @@ import {
   type ChatbotActionKey,
 } from "../utils/chatbot-actions";
 import { isChatbotGuideKey, type ChatbotGuideKey } from "../utils/chatbot-guides";
+import { CHAT_SUPPORT_SYSTEM_MESSAGE } from "../utils/chatbot-support";
 
 interface ChatMessage {
   id?: string;
@@ -45,6 +46,7 @@ interface ChatbotResponse {
   suggestions?: unknown;
   conversationId?: string;
   status?: string;
+  reviewDismissed?: boolean;
   delivered?: boolean;
   message?: string;
   messages?: ApiMessage[];
@@ -179,6 +181,9 @@ export function ChatbotSupport({
   const [historyCursor, setHistoryCursor] = useState<string | null>(null);
   const [isLoadingOlder, setIsLoadingOlder] = useState(false);
   const [supportStatus, setSupportStatus] = useState<ChatSupportStatus>("AI");
+  const [reviewDismissed, setReviewDismissed] = useState(false);
+  const [reviewSaving, setReviewSaving] = useState(false);
+  const [reviewError, setReviewError] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [error, setError] = useState("");
@@ -229,6 +234,7 @@ export function ChatbotSupport({
         setHistoryCursor(result.nextCursor || null);
         setConversationId(result.conversationId || savedConversationId);
         setSupportStatus(toSupportStatus(result.status));
+        setReviewDismissed(result.reviewDismissed === true);
         setMessages(restoredMessages);
       })
       .catch((historyError) => {
@@ -250,7 +256,8 @@ export function ChatbotSupport({
   }, [storageKey]);
 
   useEffect(() => {
-    if (!conversationId || supportStatus === "CLOSED") return;
+    if (!conversationId || !isOpen) return;
+    let active = true;
     const events = new EventSource(
       `/api/chatbot/events?conversationId=${encodeURIComponent(conversationId)}`,
     );
@@ -258,7 +265,7 @@ export function ChatbotSupport({
       fetch(`/api/chatbot?conversationId=${encodeURIComponent(conversationId)}`)
         .then(readChatbotResponse)
         .then((result) => {
-          if (!Array.isArray(result.messages)) return;
+          if (!active || !Array.isArray(result.messages)) return;
           setMessages(
             mergeChatMessages(
               olderMessagesRef.current,
@@ -272,18 +279,40 @@ export function ChatbotSupport({
             setHistoryCursor(result.nextCursor || null);
           }
           setSupportStatus(toSupportStatus(result.status));
+          setReviewDismissed((dismissed) => dismissed || result.reviewDismissed === true);
         })
         // Background refreshes retry automatically. Keep the existing history
         // visible without repeatedly showing an error in the conversation.
         .catch(() => {});
     };
     events.onmessage = refreshHistory;
+    refreshHistory();
     const reconciliation = window.setInterval(refreshHistory, 15_000);
     return () => {
+      active = false;
       events.close();
       window.clearInterval(reconciliation);
     };
-  }, [conversationId, supportStatus]);
+  }, [conversationId, isOpen]);
+
+  const dismissReview = async () => {
+    if (!conversationId || reviewSaving) return;
+    setReviewSaving(true);
+    setReviewError("");
+    try {
+      const response = await fetch("/api/chatbot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "dismissReview", conversationId }),
+      });
+      if (!response.ok) throw new Error("Could not save your choice. Please try again.");
+      setReviewDismissed(true);
+    } catch {
+      setReviewError("Could not save your choice. Please try again.");
+    } finally {
+      setReviewSaving(false);
+    }
+  };
 
   // Forms keep their own state, so treat any typing outside the chat as a
   // possible unsaved change and ask before a guide leaves the page.
@@ -521,6 +550,8 @@ export function ChatbotSupport({
     setHasOlderMessages(false);
     setHistoryCursor(null);
     setSupportStatus("AI");
+    setReviewDismissed(false);
+    setReviewError("");
     setMessages([]);
     setSuggestions(starterQuestions);
     setIsReporting(false);
@@ -703,7 +734,7 @@ export function ChatbotSupport({
                 Loading your chat…
               </p>
             )}
-            {messages.every((item) => item.role === "system") && !isLoadingHistory && (
+            {messages.every((item) => item.role === "system") && !isLoadingHistory && supportStatus !== "CLOSED" && (
               <p className="smart-donate-chatbot__welcome">
                 {supportStatus === "WAITING_FOR_AGENT"
                   ? "Waiting for an agent. You can keep messaging here."
@@ -751,6 +782,25 @@ export function ChatbotSupport({
                 </article>
               );
               })}
+            {supportStatus === "CLOSED" && (
+              <>
+                <p className="smart-donate-chatbot__message smart-donate-chatbot__message--system" role="status">
+                  {CHAT_SUPPORT_SYSTEM_MESSAGE.CLOSED_BY_SUPPORT}
+                </p>
+                {!reviewDismissed && (
+                  <section className="smart-donate-chatbot__review" aria-label="App review request">
+                    <strong>Thank you for contacting Smart Donate Support!</strong>
+                    <p>We value your feedback. Please take a moment to share your experience by rating and reviewing Smart Donate on the Shopify App Store.</p>
+                    <div className="smart-donate-chatbot__review-actions">
+                      <a href="https://apps.shopify.com/smart-donate-recurring-receipt" target="_blank" rel="noopener noreferrer"
+                        onClick={() => void dismissReview()}>Rate &amp; Review App</a>
+                      <button type="button" disabled={reviewSaving} onClick={() => void dismissReview()}>Dismiss</button>
+                    </div>
+                    {reviewError && <p role="alert">{reviewError}</p>}
+                  </section>
+                )}
+              </>
+            )}
             {isSending && supportStatus === "AI" && (
               <p className="smart-donate-chatbot__status" role="status">
                 Thinking…

@@ -9,6 +9,7 @@ export const CHAT_SUPPORT_SYSTEM_MESSAGE = {
   WAITING_FOR_AGENT:
     "Your request has been sent to our support team. You can continue messaging here while you wait.",
   RETURNED_TO_AI: "The customer returned to AI support.",
+  CLOSED_BY_SUPPORT: "This conversation has been closed by our support team.",
 } as const;
 
 export type ChatSupportStatus =

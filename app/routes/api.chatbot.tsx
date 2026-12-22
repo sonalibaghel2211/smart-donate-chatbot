@@ -399,6 +399,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   return jsonResponse({
     conversationId: conversation.id,
     status: conversation.status,
+    reviewDismissed: conversation.reviewDismissedAt != null,
     hasMore,
     nextCursor:
       hasMore && messages.length > 0
@@ -409,7 +410,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       // The handoff confirmation is a support-system event, but it must be
       // visible in the customer transcript (the widget hides system messages).
       role:
-        message.role === "system" && message.mode === "HUMAN_SUPPORT"
+        message.role === "system" && message.mode === "HUMAN_SUPPORT" &&
+          message.content !== CHAT_SUPPORT_SYSTEM_MESSAGE.CLOSED_BY_SUPPORT
           ? "assistant"
           : message.role,
       text: message.content,
@@ -436,6 +438,23 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
   if (typeof payload !== "object" || payload === null) {
     return jsonResponse({ error: "Send a valid JSON request." }, 400);
+  }
+
+  if ("action" in payload && payload.action === "dismissReview") {
+    const id = "conversationId" in payload ? payload.conversationId : undefined;
+    if (!isConversationId(id)) return jsonResponse({ error: "A valid conversation ID is required." }, 400);
+    const updated = await prisma.chatConversation.updateMany({
+      where: { id, shop: session.shop, status: CHAT_SUPPORT_STATUS.CLOSED, expiresAt: { gt: new Date() }, reviewDismissedAt: null },
+      data: { reviewDismissedAt: new Date() },
+    });
+    if (!updated.count) {
+      const existing = await prisma.chatConversation.findFirst({
+        where: { id, shop: session.shop, status: CHAT_SUPPORT_STATUS.CLOSED, expiresAt: { gt: new Date() } },
+        select: { reviewDismissedAt: true },
+      });
+      if (!existing?.reviewDismissedAt) return jsonResponse({ error: "Conversation is unavailable." }, 409);
+    }
+    return jsonResponse({ reviewDismissed: true });
   }
 
   const requestedHumanInMessage =

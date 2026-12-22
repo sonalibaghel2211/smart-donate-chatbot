@@ -4,7 +4,7 @@ import {
   assertSameOrigin,
   requireSupportAgent,
 } from "../utils/support-auth.server";
-import { CHAT_SUPPORT_STATUS } from "../utils/chatbot-support";
+import { CHAT_SUPPORT_STATUS, CHAT_SUPPORT_SYSTEM_MESSAGE } from "../utils/chatbot-support";
 import { queueSupportPush } from "../utils/support-push.server";
 import { PROJECT_ID_PATTERN, supportProject, supportProjects } from "../utils/support-projects";
 
@@ -207,6 +207,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       nextStatus = next;
     }
 
+    // Repeated closes are idempotent. Only the winning state transition
+    // writes the system event in the same transaction.
+    if (nextStatus === CHAT_SUPPORT_STATUS.CLOSED && conversation.status === nextStatus) {
+      return { status: nextStatus, assignedAgentId, notifyAssignee: false, conversationId: conversation.id } as const;
+    }
     const updated = await transaction.chatConversation.updateMany({
       where: {
         id: conversation.id,
@@ -217,6 +222,16 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       data: { assignedAgentId, status: nextStatus },
     });
     if (updated.count !== 1) return { error: "changed" } as const;
+    if (nextStatus === CHAT_SUPPORT_STATUS.CLOSED) {
+      await transaction.chatMessage.create({
+        data: {
+          conversationId: conversation.id,
+          role: "system",
+          mode: "HUMAN_SUPPORT",
+          content: CHAT_SUPPORT_SYSTEM_MESSAGE.CLOSED_BY_SUPPORT,
+        },
+      });
+    }
     const notifyAssignee = payload.action === "assign" && assignedAgentId &&
       assignedAgentId !== agent.id && assignedAgentId !== conversation.assignedAgentId;
     return { status: nextStatus, assignedAgentId, notifyAssignee, conversationId: conversation.id } as const;

@@ -631,6 +631,36 @@ test("human handoff changes an AI conversation to waiting and records the handof
   assert.equal(fake.savedMessages.length, 1, "repeated handoff must not duplicate the confirmation");
 });
 
+test("review dismissal is scoped to a closed conversation in the authenticated shop", async () => {
+  const conversation = {
+    id: validConversationId, shop: "alpha.myshopify.com",
+    status: statuses.CLOSED, reviewDismissedAt: null,
+  };
+  const matches = where => where.id === conversation.id &&
+    where.shop === conversation.shop && where.status === conversation.status;
+  const prisma = { chatConversation: {
+    updateMany: async ({ where, data }) => {
+      if (!matches(where) || conversation.reviewDismissedAt !== null) return { count: 0 };
+      Object.assign(conversation, data);
+      return { count: 1 };
+    },
+    findFirst: async ({ where }) => matches(where) ? conversation : null,
+  } };
+  const route = await loadChatbotRoute(prisma);
+  const dismiss = () => route.action({ request: new Request("https://app.example/api/chatbot", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "dismissReview", conversationId: validConversationId }),
+  }) });
+  assert.equal((await dismiss()).status, 200);
+  assert.ok(conversation.reviewDismissedAt);
+  assert.equal((await dismiss()).status, 200);
+  conversation.status = statuses.WAITING_FOR_AGENT;
+  assert.equal((await dismiss()).status, 409);
+  conversation.status = statuses.CLOSED;
+  conversation.shop = "other.myshopify.com";
+  assert.equal((await dismiss()).status, 409);
+});
+
 test("typing a human request opens support and retains the customer's message", async () => {
   const conversation = {
     id: validConversationId,
@@ -754,7 +784,10 @@ test("agent assignment waits for an explicit join and replies activate the threa
     "../utils/support-push.server": { queueSupportPush: () => {} },
     "../db.server": { default: prisma },
     "../utils/support-auth.server": supportAuth,
-    "../utils/chatbot-support": { CHAT_SUPPORT_STATUS: statuses },
+    "../utils/chatbot-support": {
+      CHAT_SUPPORT_STATUS: statuses,
+      CHAT_SUPPORT_SYSTEM_MESSAGE: { ...systemMessages, CLOSED_BY_SUPPORT: "This conversation has been closed by our support team." },
+    },
   });
   const detailRoute = await loadCommonJs("../app/routes/api.support.conversations.$id.tsx", {
     "../utils/support-projects": projectsModule,
@@ -829,6 +862,14 @@ test("agent assignment waits for an explicit join and replies activate the threa
   });
   assert.equal(resolved.status, 200);
   assert.equal(conversation.status, statuses.CLOSED);
+  const closure = "This conversation has been closed by our support team.";
+  assert.equal(savedMessages.filter(message => message.role === "system" && message.content === closure).length, 1);
+  const duplicate = await listRoute.action({ request: post({ action: "status", status: statuses.CLOSED }) });
+  assert.equal(duplicate.status, 200);
+  assert.equal(savedMessages.filter(message => message.role === "system" && message.content === closure).length, 1);
+  const reopened = await listRoute.action({ request: post({ action: "status", status: statuses.WAITING_FOR_AGENT }) });
+  assert.equal(reopened.status, 200);
+  assert.equal(conversation.status, statuses.WAITING_FOR_AGENT);
 });
 
 test("human-support messages containing personal details bypass AI filters and are saved", async () => {

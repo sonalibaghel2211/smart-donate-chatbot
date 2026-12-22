@@ -167,6 +167,49 @@
   text-align: center;
 }
 
+.smart-donate-chatbot__review {
+  align-self: stretch;
+  border: 1px solid var(--chatbot-border);
+  border-radius: 12px;
+  padding: 12px;
+  background: #fff;
+  color: var(--chatbot-text, #202223);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.smart-donate-chatbot__review p {
+  margin: 6px 0 10px;
+}
+
+.smart-donate-chatbot__review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.smart-donate-chatbot__review-actions a,
+.smart-donate-chatbot__review-actions button {
+  display: inline-block;
+  border: 1px solid #563b60;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.smart-donate-chatbot__review-actions a {
+  background: #563b60;
+  color: white;
+}
+
+.smart-donate-chatbot__review-actions button {
+  background: transparent;
+  color: #563b60;
+}
+
 .smart-donate-chatbot__sender {
   display: block;
   margin-bottom: 4px;
